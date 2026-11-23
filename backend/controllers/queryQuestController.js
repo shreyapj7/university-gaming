@@ -1,4 +1,4 @@
-const supabase = require('../config/supabase');
+const db = require('../config/db');
 const DEFAULT_MISSIONS = require('../utils/queryQuestDefaults');
 const { validateStudentQuery, ValidationError } = require('../services/sqlValidationService');
 const { executeSandboxedQuery } = require('../services/sqlExecutionService');
@@ -11,192 +11,75 @@ const {
     toUiDifficulty,
     unpackChallengeMeta,
     packExpectedResult,
+    formatChallengeForApi,
 } = require('../utils/queryQuestMeta');
 
 const MAX_DAILY_MISSIONS = 6;
-const MAX_DAILY_POINTS = 60;
-
-function sortChallengesByOrder(list) {
-    return [...(list || [])].sort(
-        (a, b) => unpackChallengeMeta(a).missionOrder - unpackChallengeMeta(b).missionOrder
-    );
-}
+const DEFAULT_MAX_POINTS = 60;
 
 /**
- * Ensures today's IST challenges exist in query_quest_challenges.
+ * Ensures today's IST challenges exist in daily_questions.
  */
 async function ensureTodayChallenges(today) {
-    const { data: existing, error } = await supabase
-        .from('query_quest_challenges')
-        .select('*')
-        .eq('challenge_date', today)
-        .eq('is_active', true);
+    const res = await db.query(
+        "SELECT id, questions FROM daily_questions WHERE game_name = 'queryquest' AND game_date = $1",
+        [today]
+    );
 
-    if (error) throw error;
-    if (existing && existing.length > 0) {
-        return sortChallengesByOrder(existing).slice(0, MAX_DAILY_MISSIONS);
+    if (res.rows.length > 0 && res.rows[0].questions?.challenges?.length > 0) {
+        return {
+            dailyQuestionId: res.rows[0].id,
+            challenges: res.rows[0].questions.challenges
+        };
     }
 
-    // Insert default daily challenges if not yet created
-    const rowsToInsert = DEFAULT_MISSIONS.map((m) => ({
-        title: m.title,
-        description: m.description,
-        difficulty: toDbDifficulty(m.difficulty) || 'easy',
-        topic: m.topic,
-        scenario: m.scenario,
-        schema_definition: m.schema_definition,
-        seed_data: m.seed_data,
-        expected_result: packExpectedResult({
+    // Insert default daily challenges into daily_questions
+    const challenges = DEFAULT_MISSIONS.map((m, idx) => {
+        const expectedResult = packExpectedResult({
             expectedResult: m.expected_result,
-            missionOrder: m.mission_order,
-            hints: m.hints,
-            explanation: m.explanation,
-            starterQuery: m.starter_query,
-        }),
-        challenge_date: today,
-        points: 10,
-        is_active: true,
-    }));
+            missionOrder: m.mission_order || (idx + 1),
+            hints: m.hints || [],
+            explanation: m.explanation || '',
+            starterQuery: m.starter_query || 'SELECT * FROM table_name;',
+        });
 
-    await supabase.from('query_quest_challenges').insert(rowsToInsert);
+        return {
+            id: m.id || `33333333-3333-3333-3333-${String(idx + 1).padStart(12, '0')}`,
+            mission_order: m.mission_order || (idx + 1),
+            title: m.title,
+            description: m.description,
+            difficulty: toDbDifficulty(m.difficulty) || 'ROOKIE',
+            topic: m.topic,
+            scenario: m.scenario,
+            schema_definition: m.schema_definition,
+            seed_data: m.seed_data,
+            expected_result: expectedResult,
+            points: m.points || 10,
+            is_active: true
+        };
+    });
 
-    const { data: seeded } = await supabase
-        .from('query_quest_challenges')
-        .select('*')
-        .eq('challenge_date', today)
-        .eq('is_active', true);
+    const insertRes = await db.query(
+        `INSERT INTO daily_questions (game_name, game_date, questions)
+         VALUES ('queryquest', $1, $2)
+         ON CONFLICT (game_name, game_date) DO UPDATE SET questions = EXCLUDED.questions
+         RETURNING id, questions`,
+        [today, JSON.stringify({ challenges })]
+    );
 
-    return sortChallengesByOrder(seeded || []).slice(0, MAX_DAILY_MISSIONS);
+    return {
+        dailyQuestionId: insertRes.rows[0].id,
+        challenges: insertRes.rows[0].questions.challenges
+    };
 }
 
 function buildSampleData(seedData) {
     const tables = seedData?.tables || {};
     const samples = {};
     for (const [tableName, rows] of Object.entries(tables)) {
-        samples[tableName] = Array.isArray(rows) ? rows.slice(0, 6) : [];
+        samples[tableName] = Array.isArray(rows) ? rows.slice(0, 3) : [];
     }
     return samples;
-}
-
-function sanitizeChallengeForStudent(challenge, missionProgress) {
-    const { missionOrder, hints, explanation, starterQuery } = unpackChallengeMeta(challenge);
-    const hintsUsed = missionProgress?.hints_used || 0;
-    const isCompleted = Boolean(missionProgress?.is_correct);
-    const pointsAwarded = missionProgress?.points_awarded || 0;
-
-    return {
-        id: challenge.id,
-        missionOrder,
-        title: challenge.title,
-        difficulty: toUiDifficulty(challenge.difficulty),
-        topic: challenge.topic,
-        scenario: challenge.scenario,
-        description: challenge.description,
-        schemaDefinition: challenge.schema_definition,
-        sampleData: buildSampleData(challenge.seed_data),
-        starterQuery: missionProgress?.submitted_query || starterQuery,
-        challengeDate: challenge.challenge_date,
-        maxPoints: challenge.points || 10,
-        totalHints: hints.length,
-        hintsUsed,
-        revealedHints: hints.slice(0, hintsUsed),
-        completed: isCompleted,
-        isOptimal: isCompleted && pointsAwarded >= 10,
-        pointsAwarded,
-        attemptsCount: missionProgress?.attempts_count || 0,
-        ...(isCompleted ? { explanation } : {}),
-    };
-}
-
-/**
- * Atomically updates a student's mission progress and daily score in game_scores.
- */
-async function recordMissionAttempt({ usn, challenge, submittedQuery, isCorrect, executionTime, points }) {
-    const today = challenge.challenge_date || getISTDate();
-
-    // 1. Fetch current game_score record for query_quest today
-    const { data: existing, error: fetchErr } = await supabase
-        .from('game_scores')
-        .select('*')
-        .eq('usn', usn)
-        .eq('game_name', 'query_quest')
-        .eq('game_date', today)
-        .maybeSingle();
-
-    if (fetchErr) throw fetchErr;
-
-    const details = existing?.details || {};
-    const missions = details.missions || {};
-    const chId = String(challenge.id);
-    const currentMission = missions[chId] || { attempts_count: 0, hints_used: 0 };
-
-    const attemptsCount = (currentMission.attempts_count || 0) + 1;
-    const alreadyCompleted = Boolean(currentMission.is_correct);
-    let awardedNow = 0;
-
-    if (!alreadyCompleted && isCorrect) {
-        awardedNow = points;
-    }
-
-    const updatedMission = {
-        is_correct: alreadyCompleted || isCorrect,
-        is_optimal: alreadyCompleted ? currentMission.is_optimal : (isCorrect && points >= 10),
-        submitted_query: submittedQuery,
-        execution_time: executionTime,
-        attempts_count: attemptsCount,
-        hints_used: currentMission.hints_used || 0,
-        points_awarded: alreadyCompleted ? currentMission.points_awarded : awardedNow,
-        completed_at: isCorrect ? (currentMission.completed_at || new Date().toISOString()) : null,
-    };
-
-    missions[chId] = updatedMission;
-
-    // Sum daily points from all missions completed today
-    let totalScore = 0;
-    let completedCount = 0;
-    for (const m of Object.values(missions)) {
-        if (m.is_correct) {
-            completedCount += 1;
-            totalScore += Number(m.points_awarded) || 0;
-        }
-    }
-    totalScore = Math.min(MAX_DAILY_POINTS, totalScore);
-
-    const updatedDetails = {
-        completed: completedCount > 0,
-        missions,
-    };
-
-    if (existing) {
-        await supabase
-            .from('game_scores')
-            .update({
-                score: totalScore,
-                challenge_id: challenge.id,
-                completed_at: new Date().toISOString(),
-                details: updatedDetails,
-            })
-            .eq('id', existing.id);
-    } else {
-        await supabase
-            .from('game_scores')
-            .insert({
-                usn,
-                game_name: 'query_quest',
-                game_date: today,
-                score: totalScore,
-                challenge_id: challenge.id,
-                completed_at: new Date().toISOString(),
-                details: updatedDetails,
-            });
-    }
-
-    return {
-        awardedNow,
-        alreadyCompleted,
-        totalQqToday: totalScore,
-        attemptsCount,
-    };
 }
 
 /**
@@ -205,28 +88,62 @@ async function recordMissionAttempt({ usn, challenge, submittedQuery, isCorrect,
 exports.getTodayChallenges = async (req, res, next) => {
     try {
         const today = getISTDate();
-        const challenges = await ensureTodayChallenges(today);
+        const usn = req.user.usn;
 
-        const { data: scoreRow } = await supabase
-            .from('game_scores')
-            .select('details, score')
-            .eq('usn', req.user.usn)
-            .eq('game_name', 'query_quest')
-            .eq('game_date', today)
-            .maybeSingle();
+        const { dailyQuestionId, challenges } = await ensureTodayChallenges(today);
 
-        const missionsMap = scoreRow?.details?.missions || {};
-        const safeChallenges = challenges.map((ch) => sanitizeChallengeForStudent(ch, missionsMap[String(ch.id)]));
-        const completedCount = safeChallenges.filter((c) => c.completed).length;
+        const scoreRes = await db.query(
+            "SELECT * FROM game_scores WHERE usn = $1 AND game_name = 'queryquest' AND game_date = $2",
+            [usn, today]
+        );
+        const userProgress = scoreRes.rows[0] || null;
+        const progressDetails = userProgress?.details || {};
+        const completedMissions = new Set(progressDetails.completedMissions || []);
+        const hintsByChallenge = progressDetails.hintsByChallenge || {};
+        const attemptsByChallenge = progressDetails.attemptsByChallenge || {};
+        const missionPoints = progressDetails.missionPoints || {};
+
+        const formattedChallenges = challenges.map((c) => {
+            const meta = unpackChallengeMeta(c);
+            const cId = String(c.id);
+            const isCompleted = completedMissions.has(cId);
+            const hintsUsed = hintsByChallenge[cId] || 0;
+            const revealedHints = meta.hints.slice(0, hintsUsed);
+
+            return {
+                id: cId,
+                missionOrder: meta.missionOrder,
+                title: c.title,
+                difficulty: toUiDifficulty(c.difficulty),
+                topic: c.topic,
+                scenario: c.scenario,
+                description: c.description,
+                schemaDefinition: c.schema_definition,
+                sampleData: buildSampleData(c.seed_data),
+                starterQuery: meta.starterQuery,
+                challengeDate: today,
+                maxPoints: c.points || 10,
+                totalHints: meta.hints.length,
+                hintsUsed,
+                revealedHints,
+                completed: isCompleted,
+                isOptimal: Boolean(progressDetails.isOptimal?.[cId]),
+                pointsAwarded: isCompleted ? (missionPoints[cId] || c.points || 10) : 0,
+                attemptsCount: attemptsByChallenge[cId] || 0,
+            };
+        });
+
+        const completedCount = completedMissions.size;
+        const todayPoints = userProgress?.score || 0;
 
         return res.json({
             date: today,
-            challenges: safeChallenges,
+            challenges: formattedChallenges,
             progress: {
                 completedCount,
-                totalMissions: safeChallenges.length,
-                todayPoints: scoreRow?.score || 0,
-                maxPoints: MAX_DAILY_POINTS,
+                totalMissions: challenges.length,
+                todayPoints,
+                maxPoints: DEFAULT_MAX_POINTS,
             },
         });
     } catch (err) {
@@ -239,35 +156,30 @@ exports.getTodayChallenges = async (req, res, next) => {
  */
 exports.getChallengeById = async (req, res, next) => {
     try {
-        const challengeId = req.params.id;
-        if (!isValidUuid(challengeId)) {
-            return res.status(400).json({ error: 'Invalid challenge ID' });
-        }
+        const { id } = req.params;
+        const today = getISTDate();
+        const { challenges } = await ensureTodayChallenges(today);
+        const challenge = challenges.find((c) => String(c.id) === String(id));
 
-        const { data: challenge, error } = await supabase
-            .from('query_quest_challenges')
-            .select('*')
-            .eq('id', challengeId)
-            .eq('is_active', true)
-            .maybeSingle();
-
-        if (error) throw error;
         if (!challenge) {
             return res.status(404).json({ error: 'Challenge not found' });
         }
 
-        const { data: scoreRow } = await supabase
-            .from('game_scores')
-            .select('details')
-            .eq('usn', req.user.usn)
-            .eq('game_name', 'query_quest')
-            .eq('game_date', challenge.challenge_date)
-            .maybeSingle();
-
-        const missionProgress = scoreRow?.details?.missions?.[String(challengeId)];
+        const scoreRes = await db.query(
+            "SELECT * FROM game_scores WHERE usn = $1 AND game_name = 'queryquest' AND game_date = $2",
+            [req.user.usn, today]
+        );
+        const progressDetails = scoreRes.rows[0]?.details || {};
+        const meta = unpackChallengeMeta(challenge);
+        const hintsUsed = progressDetails.hintsByChallenge?.[id] || 0;
 
         return res.json({
-            challenge: sanitizeChallengeForStudent(challenge, missionProgress),
+            ...formatChallengeForApi(challenge),
+            sampleData: buildSampleData(challenge.seed_data),
+            hintsUsed,
+            revealedHints: meta.hints.slice(0, hintsUsed),
+            completed: Boolean(progressDetails.completedMissions?.includes(id)),
+            pointsAwarded: progressDetails.missionPoints?.[id] || 0,
         });
     } catch (err) {
         next(err);
@@ -279,23 +191,19 @@ exports.getChallengeById = async (req, res, next) => {
  */
 exports.executeQuery = async (req, res, next) => {
     try {
-        const challengeId = req.body?.challengeId;
-        const rawSql = req.body?.query;
+        const { challengeId, query: rawSql } = req.body;
+        const usn = req.user.usn;
+        const today = getISTDate();
 
-        if (!isValidUuid(challengeId)) {
-            return res.status(400).json({ error: 'Valid challengeId is required' });
+        if (!challengeId || !rawSql) {
+            return res.status(400).json({ error: 'challengeId and query are required' });
         }
 
-        const { data: challenge, error: chErr } = await supabase
-            .from('query_quest_challenges')
-            .select('*')
-            .eq('id', challengeId)
-            .eq('is_active', true)
-            .maybeSingle();
+        const { dailyQuestionId, challenges } = await ensureTodayChallenges(today);
+        const challenge = challenges.find((c) => String(c.id) === String(challengeId));
 
-        if (chErr) throw chErr;
         if (!challenge) {
-            return res.status(404).json({ error: 'Challenge not found or inactive' });
+            return res.status(404).json({ error: 'Challenge not found' });
         }
 
         let validated;
@@ -335,39 +243,68 @@ exports.executeQuery = async (req, res, next) => {
             });
         }
 
-        const evaluation = evaluateQueryResult(execResult, challenge.expected_result);
-        const scoring = scoreQuerySolution(evaluation.isCorrect, validated.features, challenge.expected_result);
+        const meta = unpackChallengeMeta(challenge);
+        const targetExpected = meta.expectedResult || challenge.expected_result;
+        const evaluation = evaluateQueryResult(execResult, targetExpected);
 
-        const syncResult = await recordMissionAttempt({
-            usn: req.user.usn,
-            challenge,
-            submittedQuery: validated.cleanSql,
-            isCorrect: evaluation.isCorrect,
-            executionTime: execResult.durationMs,
-            points: scoring.points,
-        });
+        // Load current score record
+        const scoreRes = await db.query(
+            "SELECT * FROM game_scores WHERE usn = $1 AND game_name = 'queryquest' AND game_date = $2",
+            [usn, today]
+        );
+        const progressRecord = scoreRes.rows[0];
+        const progressDetails = progressRecord?.details || {
+            completedMissions: [],
+            hintsByChallenge: {},
+            attemptsByChallenge: {},
+            missionPoints: {},
+            isOptimal: {},
+        };
 
-        const { explanation } = unpackChallengeMeta(challenge);
+        const attemptsByChallenge = progressDetails.attemptsByChallenge || {};
+        attemptsByChallenge[challengeId] = (attemptsByChallenge[challengeId] || 0) + 1;
+        progressDetails.attemptsByChallenge = attemptsByChallenge;
+
+        let pointsAwarded = 0;
+        const isAlreadyCompleted = (progressDetails.completedMissions || []).includes(challengeId);
+
+        if (evaluation.isCorrect && !isAlreadyCompleted) {
+            const hintsUsed = progressDetails.hintsByChallenge?.[challengeId] || 0;
+            const penalty = hintsUsed * 2;
+            pointsAwarded = Math.max(1, (challenge.points || 10) - penalty);
+
+            progressDetails.completedMissions = progressDetails.completedMissions || [];
+            progressDetails.completedMissions.push(challengeId);
+            progressDetails.missionPoints = progressDetails.missionPoints || {};
+            progressDetails.missionPoints[challengeId] = pointsAwarded;
+            progressDetails.completed = true;
+
+            const totalScore = Object.values(progressDetails.missionPoints).reduce((a, b) => a + b, 0);
+
+            await db.query(
+                `INSERT INTO game_scores (usn, game_name, game_date, score, daily_question_id, completed_at, details)
+                 VALUES ($1, 'queryquest', $2, $3, $4, CURRENT_TIMESTAMP, $5)
+                 ON CONFLICT (usn, game_name, game_date)
+                 DO UPDATE SET score = EXCLUDED.score, daily_question_id = EXCLUDED.daily_question_id, completed_at = EXCLUDED.completed_at, details = EXCLUDED.details`,
+                [usn, today, totalScore, dailyQuestionId, JSON.stringify(progressDetails)]
+            );
+        } else {
+            const currentScore = progressRecord?.score || 0;
+            await db.query(
+                `INSERT INTO game_scores (usn, game_name, game_date, score, daily_question_id, details)
+                 VALUES ($1, 'queryquest', $2, $3, $4, $5)
+                 ON CONFLICT (usn, game_name, game_date)
+                 DO UPDATE SET details = EXCLUDED.details`,
+                [usn, today, currentScore, dailyQuestionId, JSON.stringify(progressDetails)]
+            );
+        }
 
         return res.json({
-            success: true,
-            columns: execResult.columns,
-            rows: execResult.rows,
-            rowCount: execResult.rowCount,
-            truncated: execResult.truncated,
-            durationMs: execResult.durationMs,
-            error: null,
-            errorCategory: null,
+            ...execResult,
             isCorrect: evaluation.isCorrect,
-            feedback: evaluation.feedback,
-            mismatchDetail: evaluation.mismatchDetail,
-            isOptimal: scoring.isOptimal,
-            optimalityFeedback: scoring.optimalityFeedback,
-            pointsAwarded: syncResult.awardedNow,
-            alreadyCompleted: syncResult.alreadyCompleted,
-            totalQqToday: syncResult.totalQqToday,
-            attemptsCount: syncResult.attemptsCount,
-            ...(evaluation.isCorrect ? { explanation } : {}),
+            pointsAwarded: isAlreadyCompleted ? progressDetails.missionPoints?.[challengeId] || 0 : pointsAwarded,
+            completed: isAlreadyCompleted || evaluation.isCorrect,
+            explanation: evaluation.isCorrect ? meta.explanation : null,
         });
     } catch (err) {
         next(err);
@@ -379,61 +316,53 @@ exports.executeQuery = async (req, res, next) => {
  */
 exports.requestHint = async (req, res, next) => {
     try {
-        const challengeId = req.body?.challengeId;
-        if (!isValidUuid(challengeId)) {
-            return res.status(400).json({ error: 'Valid challengeId is required' });
-        }
+        const { challengeId } = req.body;
+        const usn = req.user.usn;
+        const today = getISTDate();
 
-        const { data: challenge } = await supabase
-            .from('query_quest_challenges')
-            .select('id, expected_result, challenge_date')
-            .eq('id', challengeId)
-            .maybeSingle();
+        const { dailyQuestionId, challenges } = await ensureTodayChallenges(today);
+        const challenge = challenges.find((c) => String(c.id) === String(challengeId));
 
         if (!challenge) {
             return res.status(404).json({ error: 'Challenge not found' });
         }
 
-        const { hints } = unpackChallengeMeta(challenge);
-        const today = challenge.challenge_date || getISTDate();
+        const meta = unpackChallengeMeta(challenge);
+        const scoreRes = await db.query(
+            "SELECT * FROM game_scores WHERE usn = $1 AND game_name = 'queryquest' AND game_date = $2",
+            [usn, today]
+        );
 
-        const { data: scoreRow } = await supabase
-            .from('game_scores')
-            .select('*')
-            .eq('usn', req.user.usn)
-            .eq('game_name', 'query_quest')
-            .eq('game_date', today)
-            .maybeSingle();
+        const details = scoreRes.rows[0]?.details || { hintsByChallenge: {} };
+        const hintsByChallenge = details.hintsByChallenge || {};
+        const currentHints = hintsByChallenge[challengeId] || 0;
 
-        const details = scoreRow?.details || {};
-        const missions = details.missions || {};
-        const chId = String(challengeId);
-        const currentMission = missions[chId] || { attempts_count: 0, hints_used: 0 };
-
-        const currentUsed = currentMission.hints_used || 0;
-        const nextUsed = Math.min(hints.length, currentUsed + 1);
-
-        currentMission.hints_used = nextUsed;
-        missions[chId] = currentMission;
-        details.missions = missions;
-
-        if (scoreRow) {
-            await supabase.from('game_scores').update({ details }).eq('id', scoreRow.id);
-        } else {
-            await supabase.from('game_scores').insert({
-                usn: req.user.usn,
-                game_name: 'query_quest',
-                game_date: today,
-                score: 0,
-                details,
+        if (currentHints >= meta.hints.length) {
+            return res.json({
+                hint: null,
+                hintsUsed: currentHints,
+                totalHints: meta.hints.length,
+                message: 'All available hints revealed',
             });
         }
 
+        const newHints = currentHints + 1;
+        hintsByChallenge[challengeId] = newHints;
+        details.hintsByChallenge = hintsByChallenge;
+
+        await db.query(
+            `INSERT INTO game_scores (usn, game_name, game_date, score, daily_question_id, details)
+             VALUES ($1, 'queryquest', $2, 0, $3, $4)
+             ON CONFLICT (usn, game_name, game_date)
+             DO UPDATE SET details = EXCLUDED.details`,
+            [usn, today, dailyQuestionId, JSON.stringify(details)]
+        );
+
         return res.json({
-            hint: hints[nextUsed - 1] || null,
-            hintsUsed: nextUsed,
-            totalHints: hints.length,
-            revealedHints: hints.slice(0, nextUsed),
+            hint: meta.hints[newHints - 1],
+            hintsUsed: newHints,
+            totalHints: meta.hints.length,
+            revealedHints: meta.hints.slice(0, newHints),
         });
     } catch (err) {
         next(err);
@@ -446,36 +375,21 @@ exports.requestHint = async (req, res, next) => {
 exports.getProgress = async (req, res, next) => {
     try {
         const today = getISTDate();
-        const challenges = await ensureTodayChallenges(today);
+        const usn = req.user.usn;
 
-        const { data: scoreRow } = await supabase
-            .from('game_scores')
-            .select('*')
-            .eq('usn', req.user.usn)
-            .eq('game_name', 'query_quest')
-            .eq('game_date', today)
-            .maybeSingle();
+        const scoreRes = await db.query(
+            "SELECT * FROM game_scores WHERE usn = $1 AND game_name = 'queryquest' AND game_date = $2",
+            [usn, today]
+        );
 
-        const missions = scoreRow?.details?.missions || {};
-        const attemptsList = Object.entries(missions).map(([cId, m]) => ({
-            challenge_id: cId,
-            is_correct: m.is_correct,
-            points_awarded: m.points_awarded,
-            attempts_count: m.attempts_count,
-            hints_used: m.hints_used,
-            execution_time: m.execution_time,
-            is_optimal: m.is_optimal,
-        }));
-
-        const completedCount = attemptsList.filter((a) => a.is_correct).length;
+        const row = scoreRes.rows[0];
+        const details = row?.details || {};
 
         return res.json({
-            date: today,
-            completedCount,
-            totalMissions: challenges.length,
-            todayPoints: scoreRow?.score || 0,
-            maxPoints: MAX_DAILY_POINTS,
-            attempts: attemptsList,
+            score: row?.score || 0,
+            completedMissions: details.completedMissions || [],
+            hintsByChallenge: details.hintsByChallenge || {},
+            attemptsByChallenge: details.attemptsByChallenge || {},
         });
     } catch (err) {
         next(err);
@@ -487,66 +401,23 @@ exports.getProgress = async (req, res, next) => {
  */
 exports.getLeaderboard = async (req, res, next) => {
     try {
-        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
-
-        const { data: scores, error } = await supabase
-            .from('game_scores')
-            .select('usn, score, details, users(department, role)')
-            .eq('game_name', 'query_quest');
-
-        if (error) throw error;
-
-        const map = new Map();
-        for (const row of scores || []) {
-            if (row.users?.role === 'admin') continue;
-            const missions = row.details?.missions || {};
-
-            let optimalSolves = 0;
-            let missionsCompleted = 0;
-            let totalExecMs = 0;
-
-            for (const m of Object.values(missions)) {
-                if (m.is_correct) {
-                    missionsCompleted += 1;
-                    if (m.is_optimal) optimalSolves += 1;
-                    totalExecMs += Number(m.execution_time) || 0;
-                }
-            }
-
-            const cur = map.get(row.usn) || {
-                usn: row.usn,
-                department: row.users?.department || '',
-                totalPoints: 0,
-                missionsCompleted: 0,
-                optimalSolves: 0,
-                totalExecMs: 0,
-            };
-
-            cur.totalPoints += Number(row.score) || 0;
-            cur.missionsCompleted += missionsCompleted;
-            cur.optimalSolves += optimalSolves;
-            cur.totalExecMs += totalExecMs;
-
-            map.set(row.usn, cur);
-        }
-
-        const sorted = Array.from(map.values())
-            .filter((entry) => entry.totalPoints > 0)
-            .sort((a, b) => b.totalPoints - a.totalPoints || b.optimalSolves - a.optimalSolves)
-            .slice(0, limit)
-            .map((entry, idx) => ({
-                usn: entry.usn,
-                department: entry.department,
-                totalPoints: entry.totalPoints,
-                missionsCompleted: entry.missionsCompleted,
-                optimalSolves: entry.optimalSolves,
-                avgExecutionMs: entry.missionsCompleted
-                    ? Math.round(entry.totalExecMs / entry.missionsCompleted)
-                    : 0,
-                rank: idx + 1,
-            }));
-
-        return res.json(sorted);
+        const sql = `
+            SELECT 
+                u.usn,
+                d.department_name AS department,
+                COALESCE(SUM(gs.score), 0)::INT AS score,
+                DENSE_RANK() OVER (ORDER BY COALESCE(SUM(gs.score), 0) DESC)::INT AS rank
+            FROM users u
+            JOIN departments d ON u.department_code = d.department_code
+            JOIN game_scores gs ON u.usn = gs.usn AND gs.game_name = 'queryquest'
+            WHERE u.role <> 'admin'
+            GROUP BY u.usn, d.department_name
+            HAVING COALESCE(SUM(gs.score), 0) > 0
+            ORDER BY score DESC
+            LIMIT 20;
+        `;
+        const result = await db.query(sql);
+        return res.json(result.rows);
     } catch (err) {
         next(err);
     }

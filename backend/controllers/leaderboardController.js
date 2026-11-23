@@ -1,38 +1,31 @@
-const supabase = require('../config/supabase');
-const { isScoreCompleted } = require('../utils/gameKeys');
+const db = require('../config/db');
 
 /**
  * GET /api/leaderboard/students
- * Straightforward student leaderboard querying users and game_scores.
+ * Straightforward student leaderboard querying users and game_scores directly with pure SQL.
  */
 exports.getStudents = async (req, res, next) => {
     try {
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
 
-        const { data: users, error } = await supabase
-            .from('users')
-            .select('usn, department, game_scores(score, details)')
-            .neq('role', 'admin');
+        const sql = `
+            SELECT 
+                u.usn,
+                COALESCE(d.department_name, u.department, 'General Engineering') AS department,
+                COALESCE(SUM(gs.score), 0)::INT AS "totalPoints",
+                DENSE_RANK() OVER (ORDER BY COALESCE(SUM(gs.score), 0) DESC)::INT AS rank
+            FROM users u
+            LEFT JOIN departments d ON u.department_code = d.department_code
+            LEFT JOIN game_scores gs ON u.usn = gs.usn AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false')
+            WHERE u.role <> 'admin'
+            GROUP BY u.usn, d.department_name, u.department
+            HAVING COALESCE(SUM(gs.score), 0) > 0
+            ORDER BY "totalPoints" DESC
+            LIMIT $1;
+        `;
 
-        if (error) throw error;
-
-        const list = (users || [])
-            .map((u) => {
-                const totalPoints = (u.game_scores || [])
-                    .filter(isScoreCompleted)
-                    .reduce((acc, row) => acc + (Number(row.score) || 0), 0);
-                return {
-                    usn: u.usn,
-                    department: u.department || '',
-                    totalPoints,
-                };
-            })
-            .filter((u) => u.totalPoints > 0)
-            .sort((a, b) => b.totalPoints - a.totalPoints)
-            .slice(0, limit)
-            .map((u, idx) => ({ ...u, rank: idx + 1 }));
-
-        return res.json(list);
+        const result = await db.query(sql, [limit]);
+        return res.json(result.rows);
     } catch (err) {
         next(err);
     }
@@ -40,39 +33,24 @@ exports.getStudents = async (req, res, next) => {
 
 /**
  * GET /api/leaderboard/departments
- * Clean department standings aggregating points directly from users and game_scores.
+ * Clean department standings aggregating points directly with pure SQL.
  */
 exports.getDepartments = async (req, res, next) => {
     try {
-        const { data: users, error } = await supabase
-            .from('users')
-            .select('department, role, game_scores(score, details)')
-            .neq('role', 'admin');
+        const sql = `
+            SELECT 
+                d.department_name AS name,
+                COALESCE(SUM(gs.score), 0)::INT AS "totalPoints",
+                COUNT(DISTINCT u.usn) FILTER (WHERE gs.score > 0 AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false'))::INT AS "activePlayers"
+            FROM departments d
+            LEFT JOIN users u ON d.department_code = u.department_code AND u.role <> 'admin'
+            LEFT JOIN game_scores gs ON u.usn = gs.usn AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false')
+            GROUP BY d.department_name
+            ORDER BY "totalPoints" DESC;
+        `;
 
-        if (error) throw error;
-
-        const deptMap = new Map();
-
-        for (const u of users || []) {
-            const dept = u.department || 'General Engineering';
-            if (!deptMap.has(dept)) {
-                deptMap.set(dept, { name: dept, totalPoints: 0, activePlayers: 0 });
-            }
-            const record = deptMap.get(dept);
-            const userPts = (u.game_scores || [])
-                .filter(isScoreCompleted)
-                .reduce((acc, row) => acc + (Number(row.score) || 0), 0);
-
-            record.totalPoints += userPts;
-            if (userPts > 0) {
-                record.activePlayers += 1;
-            }
-        }
-
-        const list = Array.from(deptMap.values())
-            .sort((a, b) => b.totalPoints - a.totalPoints);
-
-        return res.json(list);
+        const result = await db.query(sql);
+        return res.json(result.rows);
     } catch (err) {
         next(err);
     }

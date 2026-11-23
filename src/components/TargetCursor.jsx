@@ -5,7 +5,7 @@ import './TargetCursor.css';
 const TargetCursor = ({
   targetSelector = '.cursor-target',
   spinDuration = 2,
-  hideDefaultCursor = true,
+  hideDefaultCursor = false,
   hoverDuration = 0.2,
   parallaxOn = true
 }) => {
@@ -52,7 +52,7 @@ const TargetCursor = ({
 
     const originalCursor = document.body.style.cursor;
     if (hideDefaultCursor) {
-      document.body.style.cursor = 'none';
+      // default cursor kept
     }
 
     const cursor = cursorRef.current;

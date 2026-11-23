@@ -78,7 +78,7 @@
     font-size: 1.5rem;
     padding: 1.5rem 1rem;
     text-align: center;
-    cursor: none;
+    cursor: pointer;
     transition: all 0.1s;
 }
 

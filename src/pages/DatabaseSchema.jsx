@@ -511,7 +511,7 @@ function DatabaseSchemaCanvas() {
     return (
         <div className={`erd-page-shell ${isDark ? 'erd-dark' : ''}`}>
             <header className="erd-page-header">
-                <div className="erd-header-badge">SCHEMA v1.0 • POSTGRESQL (SUPABASE)</div>
+                <div className="erd-header-badge">SCHEMA v1.0 • POSTGRESQL</div>
                 <h1 className="erd-page-title">PIXEL QUEST — DATABASE ARCHITECTURE</h1>
                 <p className="erd-page-subtitle">
                     Explore the structure powering the Pixel Quest universe.

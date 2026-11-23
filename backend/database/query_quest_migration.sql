@@ -1,5 +1,5 @@
--- Query Quest Migration for Pixel Quest (Supabase PostgreSQL)
--- Run this in your Supabase Dashboard -> SQL Editor AFTER running migration.sql.
+-- Query Quest Migration for Pixel Quest (PostgreSQL PostgreSQL)
+-- Run this in your PostgreSQL AFTER running migration.sql.
 -- Aligned with public.users(usn PK, role) and public.departments(department_code, department_name).
 --
 -- IMPORTANT SECURITY STEP:

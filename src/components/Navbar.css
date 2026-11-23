@@ -29,7 +29,7 @@
     font-size: 1rem;
     background: none;
     border: none;
-    cursor: none;
+    cursor: pointer;
 }
 
 .nav-links a:hover,
@@ -46,7 +46,7 @@
 
 .theme-btn {
     margin-left: 10px;
-    cursor: none !important;
+    cursor: pointer;
     font-size: 1.3rem;
     background: none;
     border: 2px solid var(--pixel-border-color);

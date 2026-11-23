@@ -1,4 +1,4 @@
-const supabase = require('../config/supabase');
+const db = require('../config/db');
 const {
     DAILY_QUESTION_KEYS,
     normalizeGameKey,
@@ -21,7 +21,7 @@ function formatAdminContent(gameKey, storedQuestions) {
 
 /**
  * POST /api/admin/games/:gameType
- * Saves daily_questions in the simplified schema (game_name, game_date, questions).
+ * Saves daily_questions with pure SQL upsert.
  */
 exports.setDailyGame = async (req, res, next) => {
     try {
@@ -62,29 +62,14 @@ exports.setDailyGame = async (req, res, next) => {
             }));
         }
 
-        const { data: existing } = await supabase
-            .from('daily_questions')
-            .select('id')
-            .eq('game_date', targetDate)
-            .maybeSingle();
+        const sql = `
+            INSERT INTO daily_questions (game_name, game_date, questions, created_by)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (game_name, game_date)
+            DO UPDATE SET questions = EXCLUDED.questions;
+        `;
 
-        if (existing) {
-            await supabase
-                .from('daily_questions')
-                .update({
-                    game_name: gameKey,
-                    questions: questionsPayload,
-                })
-                .eq('id', existing.id);
-        } else {
-            await supabase
-                .from('daily_questions')
-                .insert({
-                    game_name: gameKey,
-                    game_date: targetDate,
-                    questions: questionsPayload,
-                });
-        }
+        await db.query(sql, [gameKey, targetDate, JSON.stringify(questionsPayload), req.user?.usn || 'ADMIN']);
 
         return res.json({
             success: true,
@@ -108,13 +93,10 @@ exports.getDailyGame = async (req, res, next) => {
         }
 
         const targetDate = req.query.date || getTodayDate();
-        const { data } = await supabase
-            .from('daily_questions')
-            .select('questions')
-            .eq('game_date', targetDate)
-            .maybeSingle();
+        const sql = 'SELECT questions FROM daily_questions WHERE game_name = $1 AND game_date = $2';
+        const result = await db.query(sql, [gameKey, targetDate]);
 
-        const stored = data?.questions || null;
+        const stored = result.rows[0]?.questions || null;
         const fallback = getDefaultContentForKey(gameKey);
 
         return res.json({

@@ -123,7 +123,7 @@
     color: var(--text-main);
     font-family: var(--font-heading);
     font-size: 0.65rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-mission-pill.active {
@@ -194,7 +194,7 @@
     padding: 0.25rem 0.45rem;
     font-family: var(--font-heading);
     font-size: 0.65rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-explorer-tip {
@@ -236,7 +236,7 @@
     font-family: var(--font-body);
     font-size: 1.2rem;
     font-weight: bold;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-copy-chip {
@@ -246,7 +246,7 @@
     padding: 0.15rem 0.4rem;
     font-family: var(--font-heading);
     font-size: 0.55rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-table-body {
@@ -273,7 +273,7 @@
     font-size: 1.1rem;
     padding: 0.15rem 0.3rem;
     text-align: left;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-col-btn:hover {
@@ -317,7 +317,7 @@
     font-family: var(--font-body);
     font-size: 1.05rem;
     padding: 0.2rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-sample-scroll {
@@ -465,7 +465,7 @@
     padding: 0.3rem 0.6rem;
     font-family: var(--font-heading);
     font-size: 0.6rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-codemirror-wrap {
@@ -587,7 +587,7 @@
     padding: 0.55rem 0.9rem;
     font-family: var(--font-heading);
     font-size: 0.65rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-learn-panel {
@@ -645,7 +645,7 @@
     padding: 0.4rem 0.75rem;
     font-family: var(--font-heading);
     font-size: 0.6rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-output-tab.active {
@@ -780,7 +780,7 @@
     padding: 0.4rem 0.7rem;
     font-family: var(--font-heading);
     font-size: 0.6rem;
-    cursor: none;
+    cursor: pointer;
 }
 
 .qq-hint-btn:disabled {

@@ -1,4 +1,4 @@
-const supabase = require('../config/supabase');
+const db = require('../config/db');
 const {
     QUIZ_GAME_KEYS,
     normalizeGameKey,
@@ -27,18 +27,17 @@ async function getDailyGameRecord(rawGameType, date = getTodayDate()) {
         return { id: null, content: getDefaultContentForKey('wordle') };
     }
 
-    const { data, error } = await supabase
-        .from('daily_questions')
-        .select('id, questions')
-        .eq('game_name', gameKey)
-        .eq('game_date', date)
-        .maybeSingle();
+    const res = await db.query(
+        'SELECT id, questions FROM daily_questions WHERE game_name = $1 AND game_date = $2 LIMIT 1',
+        [gameKey, date]
+    );
 
-    if (error || !data || !data.questions) {
+    const row = res.rows[0];
+    if (!row || !row.questions) {
         return { id: null, content: getDefaultContentForKey(gameKey) };
     }
 
-    return { id: data.id, content: data.questions };
+    return { id: row.id, content: row.questions };
 }
 
 function evaluateGuess(guess, targetWord) {
@@ -86,12 +85,10 @@ exports.getStatus = async (req, res, next) => {
         const today = getTodayDate();
         const istToday = getISTDate();
 
-        const { data: scores, error } = await supabase
-            .from('game_scores')
-            .select('game_date, game_name, score, details')
-            .eq('usn', req.user.usn);
-
-        if (error) throw error;
+        const scoreRes = await db.query(
+            'SELECT game_date, game_name, score, details FROM game_scores WHERE usn = $1',
+            [req.user.usn]
+        );
 
         let todayPoints = 0;
         let totalPoints = 0;
@@ -105,14 +102,19 @@ exports.getStatus = async (req, res, next) => {
             query_quest: false,
         };
 
-        for (const s of scores || []) {
+        for (const s of scoreRes.rows) {
             const key = normalizeGameKey(s.game_name);
             if (!key) continue;
 
-            if (isScoreCompleted(s)) {
+            const isCompleted = isScoreCompleted(s);
+            if (isCompleted) {
                 const pts = Number(s.score) || 0;
                 totalPoints += pts;
-                const isToday = key === 'query_quest' ? s.game_date === istToday : s.game_date === today;
+
+                // Dates come as Date objects or YYYY-MM-DD strings from pg
+                const dateStr = s.game_date instanceof Date ? s.game_date.toISOString().split('T')[0] : String(s.game_date);
+                const isToday = key === 'query_quest' ? dateStr === istToday : dateStr === today;
+
                 if (isToday) {
                     todayPoints += pts;
                     if (key === 'query_quest') {
@@ -137,15 +139,11 @@ exports.getStatus = async (req, res, next) => {
 exports.getWordle = async (req, res, next) => {
     try {
         const today = getTodayDate();
-        const { data: scoreRow, error } = await supabase
-            .from('game_scores')
-            .select('score, details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', 'wordle')
-            .maybeSingle();
-
-        if (error) throw error;
+        const scoreRes = await db.query(
+            "SELECT score, details FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = 'wordle' LIMIT 1",
+            [req.user.usn, today]
+        );
+        const scoreRow = scoreRes.rows[0];
 
         if (scoreRow && isScoreCompleted(scoreRow)) {
             return res.json({ alreadyPlayed: true });
@@ -185,15 +183,12 @@ exports.submitWordleGuess = async (req, res, next) => {
         }
 
         const today = getTodayDate();
-        const { data: existing, error: fetchErr } = await supabase
-            .from('game_scores')
-            .select('id, score, details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', 'wordle')
-            .maybeSingle();
+        const scoreRes = await db.query(
+            "SELECT id, score, details, daily_question_id FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = 'wordle' LIMIT 1",
+            [req.user.usn, today]
+        );
+        const existing = scoreRes.rows[0];
 
-        if (fetchErr) throw fetchErr;
         if (existing && isScoreCompleted(existing)) {
             return res.status(400).json({ error: 'You already played Wordle today!' });
         }
@@ -220,30 +215,20 @@ exports.submitWordleGuess = async (req, res, next) => {
         };
 
         if (existing) {
-            const { error: updateErr } = await supabase
-                .from('game_scores')
-                .update({
-                    score,
-                    details,
-                    daily_question_id: dailyQuestionId || existing.daily_question_id || null,
-                    ...(gameOver ? { completed_at: new Date().toISOString() } : {}),
-                })
-                .eq('id', existing.id);
-
-            if (updateErr) throw updateErr;
+            await db.query(
+                `UPDATE game_scores
+                 SET score = $1, details = $2, daily_question_id = COALESCE($3, daily_question_id), completed_at = $4
+                 WHERE id = $5`,
+                [score, JSON.stringify(details), dailyQuestionId, gameOver ? new Date().toISOString() : null, existing.id]
+            );
         } else {
-            const { error: insertErr } = await supabase
-                .from('game_scores')
-                .insert({
-                    usn: req.user.usn,
-                    game_date: today,
-                    game_name: 'wordle',
-                    score,
-                    details,
-                    daily_question_id: dailyQuestionId || null,
-                });
-
-            if (insertErr) {
+            try {
+                await db.query(
+                    `INSERT INTO game_scores (usn, game_date, game_name, score, details, daily_question_id)
+                     VALUES ($1, $2, 'wordle', $3, $4, $5)`,
+                    [req.user.usn, today, score, JSON.stringify(details), dailyQuestionId]
+                );
+            } catch (insertErr) {
                 if (insertErr.code === '23505') {
                     return res.status(400).json({ error: 'You already played Wordle today!' });
                 }
@@ -275,15 +260,12 @@ exports.getQuiz = async (req, res, next) => {
         }
 
         const today = getTodayDate();
-        const { data: scoreRow, error } = await supabase
-            .from('game_scores')
-            .select('id, details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', gameKey)
-            .maybeSingle();
+        const scoreRes = await db.query(
+            'SELECT id, details FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = $3 LIMIT 1',
+            [req.user.usn, today, gameKey]
+        );
+        const scoreRow = scoreRes.rows[0];
 
-        if (error) throw error;
         if (scoreRow && isScoreCompleted(scoreRow)) {
             return res.json({ alreadyPlayed: true });
         }
@@ -321,15 +303,12 @@ exports.submitQuiz = async (req, res, next) => {
         }
 
         const today = getTodayDate();
-        const { data: existing, error: fetchErr } = await supabase
-            .from('game_scores')
-            .select('id, details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', gameKey)
-            .maybeSingle();
+        const scoreRes = await db.query(
+            'SELECT id, details FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = $3 LIMIT 1',
+            [req.user.usn, today, gameKey]
+        );
+        const existing = scoreRes.rows[0];
 
-        if (fetchErr) throw fetchErr;
         if (existing && isScoreCompleted(existing)) {
             return res.status(400).json({ error: 'You already played this quiz today!' });
         }
@@ -344,23 +323,21 @@ exports.submitQuiz = async (req, res, next) => {
             return q.answer;
         });
 
-        const { error: insertErr } = await supabase
-            .from('game_scores')
-            .insert({
-                usn: req.user.usn,
-                game_date: today,
-                game_name: gameKey,
-                score,
-                completed_at: new Date().toISOString(),
-                daily_question_id: dailyQuestionId || null,
-                details: {
-                    completed: true,
-                    answers,
-                    totalQuestions: questions.length,
-                },
-            });
+        const details = {
+            completed: true,
+            answers,
+            totalQuestions: questions.length,
+        };
 
-        if (insertErr) {
+        try {
+            await db.query(
+                `INSERT INTO game_scores (usn, game_date, game_name, score, completed_at, daily_question_id, details)
+                 VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, $5, $6)
+                 ON CONFLICT (usn, game_name, game_date)
+                 DO UPDATE SET score = EXCLUDED.score, completed_at = EXCLUDED.completed_at, details = EXCLUDED.details`,
+                [req.user.usn, today, gameKey, score, dailyQuestionId, JSON.stringify(details)]
+            );
+        } catch (insertErr) {
             if (insertErr.code === '23505') {
                 return res.status(400).json({ error: 'You already played this quiz today!' });
             }
@@ -384,15 +361,12 @@ exports.submitQuiz = async (req, res, next) => {
 exports.getUnscramble = async (req, res, next) => {
     try {
         const today = getTodayDate();
-        const { data: scoreRow, error } = await supabase
-            .from('game_scores')
-            .select('details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', 'unscramble')
-            .maybeSingle();
+        const scoreRes = await db.query(
+            "SELECT details FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = 'unscramble' LIMIT 1",
+            [req.user.usn, today]
+        );
+        const scoreRow = scoreRes.rows[0];
 
-        if (error) throw error;
         if (scoreRow && isScoreCompleted(scoreRow)) {
             return res.json({
                 alreadyPlayed: true,
@@ -427,15 +401,12 @@ exports.submitUnscramble = async (req, res, next) => {
         }
 
         const today = getTodayDate();
-        const { data: existing, error: fetchErr } = await supabase
-            .from('game_scores')
-            .select('id, details')
-            .eq('usn', req.user.usn)
-            .eq('game_date', today)
-            .eq('game_name', 'unscramble')
-            .maybeSingle();
+        const scoreRes = await db.query(
+            "SELECT id, details FROM game_scores WHERE usn = $1 AND game_date = $2 AND game_name = 'unscramble' LIMIT 1",
+            [req.user.usn, today]
+        );
+        const existing = scoreRes.rows[0];
 
-        if (fetchErr) throw fetchErr;
         if (existing && isScoreCompleted(existing)) {
             return res.status(400).json({ error: 'You already played Unscramble today!' });
         }
@@ -445,24 +416,22 @@ exports.submitUnscramble = async (req, res, next) => {
         const correct = rawGuess === targetWord;
         const score = correct ? 50 : 0;
 
-        const { error: insertErr } = await supabase
-            .from('game_scores')
-            .insert({
-                usn: req.user.usn,
-                game_date: today,
-                game_name: 'unscramble',
-                score,
-                completed_at: new Date().toISOString(),
-                daily_question_id: dailyQuestionId || null,
-                details: {
-                    completed: true,
-                    win: correct,
-                    word: targetWord,
-                    guess: rawGuess,
-                },
-            });
+        const details = {
+            completed: true,
+            win: correct,
+            word: targetWord,
+            guess: rawGuess,
+        };
 
-        if (insertErr) {
+        try {
+            await db.query(
+                `INSERT INTO game_scores (usn, game_date, game_name, score, completed_at, daily_question_id, details)
+                 VALUES ($1, $2, 'unscramble', $3, CURRENT_TIMESTAMP, $4, $5)
+                 ON CONFLICT (usn, game_name, game_date)
+                 DO UPDATE SET score = EXCLUDED.score, completed_at = EXCLUDED.completed_at, details = EXCLUDED.details`,
+                [req.user.usn, today, score, dailyQuestionId, JSON.stringify(details)]
+            );
+        } catch (insertErr) {
             if (insertErr.code === '23505') {
                 return res.status(400).json({ error: 'You already played Unscramble today!' });
             }

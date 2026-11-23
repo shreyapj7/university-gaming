@@ -1,4 +1,4 @@
-const supabase = require('../config/supabase');
+const db = require('../config/db');
 const {
     isValidUuid,
     getISTDate,
@@ -137,23 +137,23 @@ function validateChallengePayload(body) {
 
 /**
  * GET /api/admin/query-quest/challenges
- * Lists all Query Quest challenges (optionally filtered by ?date=YYYY-MM-DD).
+ * Lists all Query Quest challenges using pure SQL.
  */
 exports.listChallenges = async (req, res, next) => {
     try {
-        let query = supabase
-            .from('query_quest_challenges')
-            .select('*')
-            .order('challenge_date', { ascending: false });
+        let sql = 'SELECT * FROM query_quest_challenges';
+        const params = [];
 
         if (req.query.date) {
-            query = query.eq('challenge_date', req.query.date);
+            sql += ' WHERE challenge_date = $1';
+            params.push(req.query.date);
         }
 
-        const { data, error } = await query;
-        if (error) throw error;
+        sql += ' ORDER BY challenge_date DESC';
 
-        const formatted = (data || [])
+        const result = await db.query(sql, params);
+
+        const formatted = result.rows
             .map(formatAdminChallenge)
             .sort((a, b) => {
                 if (a.challenge_date !== b.challenge_date) {
@@ -170,7 +170,7 @@ exports.listChallenges = async (req, res, next) => {
 
 /**
  * POST /api/admin/query-quest/challenges
- * Creates a new Query Quest challenge in query_quest_challenges.
+ * Creates a new Query Quest challenge using pure SQL.
  */
 exports.createChallenge = async (req, res, next) => {
     try {
@@ -179,15 +179,29 @@ exports.createChallenge = async (req, res, next) => {
             return res.status(400).json({ error: valErr });
         }
 
-        const { data: created, error: insertErr } = await supabase
-            .from('query_quest_challenges')
-            .insert(record)
-            .select('*')
-            .single();
+        const sql = `
+            INSERT INTO query_quest_challenges 
+            (title, description, difficulty, topic, scenario, schema_definition, seed_data, expected_result, challenge_date, points, is_active)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING *
+        `;
 
-        if (insertErr) throw insertErr;
+        const params = [
+            record.title,
+            record.description,
+            record.difficulty,
+            record.topic,
+            record.scenario,
+            JSON.stringify(record.schema_definition),
+            JSON.stringify(record.seed_data),
+            JSON.stringify(record.expected_result),
+            record.challenge_date,
+            record.points,
+            record.is_active,
+        ];
 
-        return res.status(201).json({ challenge: formatAdminChallenge(created) });
+        const result = await db.query(sql, params);
+        return res.status(201).json({ challenge: formatAdminChallenge(result.rows[0]) });
     } catch (err) {
         next(err);
     }
@@ -195,7 +209,7 @@ exports.createChallenge = async (req, res, next) => {
 
 /**
  * PUT /api/admin/query-quest/challenges/:id
- * Updates a Query Quest challenge.
+ * Updates a Query Quest challenge using pure SQL.
  */
 exports.updateChallenge = async (req, res, next) => {
     try {
@@ -204,27 +218,19 @@ exports.updateChallenge = async (req, res, next) => {
             return res.status(400).json({ error: 'Invalid challenge ID' });
         }
 
-        const { data: existing, error: fetchErr } = await supabase
-            .from('query_quest_challenges')
-            .select('*')
-            .eq('id', challengeId)
-            .maybeSingle();
+        const fetchRes = await db.query('SELECT * FROM query_quest_challenges WHERE id = $1', [challengeId]);
+        const existing = fetchRes.rows[0];
 
-        if (fetchErr) throw fetchErr;
         if (!existing) {
             return res.status(404).json({ error: 'Challenge not found' });
         }
 
         if (Object.keys(req.body).length === 1 && req.body.isActive !== undefined) {
-            const { data: toggled, error: toggleErr } = await supabase
-                .from('query_quest_challenges')
-                .update({ is_active: Boolean(req.body.isActive) })
-                .eq('id', challengeId)
-                .select('*')
-                .single();
-
-            if (toggleErr) throw toggleErr;
-            return res.json({ challenge: formatAdminChallenge(toggled) });
+            const toggleRes = await db.query(
+                'UPDATE query_quest_challenges SET is_active = $1 WHERE id = $2 RETURNING *',
+                [Boolean(req.body.isActive), challengeId]
+            );
+            return res.json({ challenge: formatAdminChallenge(toggleRes.rows[0]) });
         }
 
         const meta = unpackChallengeMeta(existing);
@@ -242,16 +248,32 @@ exports.updateChallenge = async (req, res, next) => {
             return res.status(400).json({ error: valErr });
         }
 
-        const { data: updated, error: updErr } = await supabase
-            .from('query_quest_challenges')
-            .update(record)
-            .eq('id', challengeId)
-            .select('*')
-            .single();
+        const sql = `
+            UPDATE query_quest_challenges
+            SET title = $1, description = $2, difficulty = $3, topic = $4, scenario = $5,
+                schema_definition = $6, seed_data = $7, expected_result = $8, challenge_date = $9,
+                points = $10, is_active = $11
+            WHERE id = $12
+            RETURNING *
+        `;
 
-        if (updErr) throw updErr;
+        const params = [
+            record.title,
+            record.description,
+            record.difficulty,
+            record.topic,
+            record.scenario,
+            JSON.stringify(record.schema_definition),
+            JSON.stringify(record.seed_data),
+            JSON.stringify(record.expected_result),
+            record.challenge_date,
+            record.points,
+            record.is_active,
+            challengeId,
+        ];
 
-        return res.json({ challenge: formatAdminChallenge(updated) });
+        const updateRes = await db.query(sql, params);
+        return res.json({ challenge: formatAdminChallenge(updateRes.rows[0]) });
     } catch (err) {
         next(err);
     }
@@ -259,7 +281,7 @@ exports.updateChallenge = async (req, res, next) => {
 
 /**
  * DELETE /api/admin/query-quest/challenges/:id
- * Deactivates (?mode=deactivate) or deletes a challenge.
+ * Deactivates (?mode=deactivate) or deletes a challenge using pure SQL.
  */
 exports.deleteChallenge = async (req, res, next) => {
     try {
@@ -269,24 +291,21 @@ exports.deleteChallenge = async (req, res, next) => {
         }
 
         if (req.query.mode === 'deactivate') {
-            const { data, error } = await supabase
-                .from('query_quest_challenges')
-                .update({ is_active: false })
-                .eq('id', challengeId)
-                .select('*')
-                .maybeSingle();
+            const deactRes = await db.query(
+                'UPDATE query_quest_challenges SET is_active = false WHERE id = $1 RETURNING *',
+                [challengeId]
+            );
 
-            if (error) throw error;
-            if (!data) return res.status(404).json({ error: 'Challenge not found' });
-            return res.json({ success: true, deactivated: true, challenge: formatAdminChallenge(data) });
+            if (deactRes.rows.length === 0) {
+                return res.status(404).json({ error: 'Challenge not found' });
+            }
+            return res.json({ success: true, deactivated: true, challenge: formatAdminChallenge(deactRes.rows[0]) });
         }
 
-        const { error: delErr } = await supabase
-            .from('query_quest_challenges')
-            .delete()
-            .eq('id', challengeId);
-
-        if (delErr) throw delErr;
+        const delRes = await db.query('DELETE FROM query_quest_challenges WHERE id = $1', [challengeId]);
+        if (delRes.rowCount === 0) {
+            return res.status(404).json({ error: 'Challenge not found' });
+        }
 
         return res.json({ success: true, deleted: true });
     } catch (err) {

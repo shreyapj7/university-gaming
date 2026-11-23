@@ -1,0 +1,470 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "⚔️ Pixel Quest API Documentation",
+    "version": "2.0.0",
+    "description": "Interactive API Documentation & Testing Playground for Pixel Quest (Pure PostgreSQL & Docker Backend).\n\nUse the **Authorize** button to paste your Bearer token received from `/api/auth/login` to test protected routes."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Local PostgreSQL Backend Server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Enter the JWT token returned from POST /api/auth/login"
+      }
+    }
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "System Health Check",
+        "tags": ["System"],
+        "responses": {
+          "200": {
+            "description": "Server is healthy",
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "ok",
+                  "timestamp": "2026-11-23T15:45:00.000Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Student Login with USN",
+        "tags": ["Authentication"],
+        "description": "Validates student USN format (e.g. NNM24CS001), auto-registers user if new, and issues JWT token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "usn": {
+                    "type": "string",
+                    "example": "NNM24CS001"
+                  }
+                },
+                "required": ["usn"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login successful. Returns user details & token.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "user": {
+                    "usn": "NNM24CS001",
+                    "department": "Computer Science & Engineering",
+                    "role": "student",
+                    "isAdmin": false
+                  },
+                  "token": "eyJhbGciOiJIUzI1NiIsIn..."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid USN format"
+          }
+        }
+      }
+    },
+    "/api/auth/admin-login": {
+      "post": {
+        "summary": "Admin Login",
+        "tags": ["Authentication"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "example": "hey1234"
+                  }
+                },
+                "required": ["password"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Admin authenticated. Returns JWT token with admin privileges."
+          },
+          "401": {
+            "description": "Incorrect admin password"
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "summary": "Get Current Authenticated User",
+        "tags": ["Authentication"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Authenticated user profile."
+          },
+          "401": {
+            "description": "Unauthorized / Token missing"
+          }
+        }
+      }
+    },
+    "/api/leaderboard/students": {
+      "get": {
+        "summary": "Get Ranked Student Leaderboard",
+        "tags": ["Leaderboard"],
+        "description": "Retrieves top students ranked by total points across all games using SQL DENSE_RANK().",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of students to return (default 20)",
+            "schema": { "type": "integer", "default": 20 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked students list.",
+            "content": {
+              "application/json": {
+                "example": [
+                  {
+                    "usn": "NNM24CS001",
+                    "department": "Computer Science & Engineering",
+                    "totalPoints": 60,
+                    "rank": 1
+                  },
+                  {
+                    "usn": "NNM24AD015",
+                    "department": "Artificial Intelligence & Data Science",
+                    "totalPoints": 50,
+                    "rank": 2
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/leaderboard/departments": {
+      "get": {
+        "summary": "Get Department Standings",
+        "tags": ["Leaderboard"],
+        "description": "Aggregates total points and active player counts grouped by academic department.",
+        "responses": {
+          "200": {
+            "description": "Department rankings list.",
+            "content": {
+              "application/json": {
+                "example": [
+                  {
+                    "name": "Computer Science & Engineering",
+                    "totalPoints": 100,
+                    "activePlayers": 2
+                  },
+                  {
+                    "name": "Artificial Intelligence & Data Science",
+                    "totalPoints": 50,
+                    "activePlayers": 1
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/games/today": {
+      "get": {
+        "summary": "Get Today's Games Status",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "description": "Returns played status and points earned by current user for today's games.",
+        "responses": {
+          "200": {
+            "description": "Games status map."
+          }
+        }
+      }
+    },
+    "/api/games/wordle": {
+      "get": {
+        "summary": "Get Today's Wordle Game",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Returns word length and previous guesses for today."
+          }
+        }
+      }
+    },
+    "/api/games/wordle/guess": {
+      "post": {
+        "summary": "Submit Wordle Guess",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "guess": { "type": "string", "example": "PIXEL" }
+                },
+                "required": ["guess"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Guess evaluation (correct, present, absent)."
+          }
+        }
+      }
+    },
+    "/api/games/unscramble": {
+      "get": {
+        "summary": "Get Today's Unscramble Challenge",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Returns scrambled word and hint."
+          }
+        }
+      }
+    },
+    "/api/games/unscramble/submit": {
+      "post": {
+        "summary": "Submit Unscramble Guess",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "guess": { "type": "string", "example": "DATABASE" }
+                },
+                "required": ["guess"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result indicating correct or incorrect."
+          }
+        }
+      }
+    },
+    "/api/games/quiz/{type}": {
+      "get": {
+        "summary": "Get Daily Quiz Questions",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "path",
+            "required": true,
+            "description": "Quiz category: aptitude, tech, fluency, or output",
+            "schema": {
+              "type": "string",
+              "enum": ["aptitude", "tech", "fluency", "output"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of 5 multiple choice questions."
+          }
+        }
+      }
+    },
+    "/api/games/quiz/{type}/submit": {
+      "post": {
+        "summary": "Submit Quiz Answers",
+        "tags": ["Mini-Games"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "enum": ["aptitude", "tech", "fluency", "output"] }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "answers": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "example": [0, 1, 2, 3, 0]
+                  }
+                },
+                "required": ["answers"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Score calculation and explanations."
+          }
+        }
+      }
+    },
+    "/api/query-quest/today": {
+      "get": {
+        "summary": "Get Today's Query Quest SQL Missions",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "security": [{ "bearerAuth": [] }],
+        "description": "Returns today's active SQL challenges, scenario descriptions, table schemas, and player completion status from daily_questions.",
+        "responses": {
+          "200": {
+            "description": "Daily challenges list and user progress."
+          }
+        }
+      }
+    },
+    "/api/query-quest/challenges/{id}": {
+      "get": {
+        "summary": "Get Single SQL Challenge Details",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" },
+            "example": "33333333-3333-3333-3333-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Challenge scenario, sample data, and schema."
+          }
+        }
+      }
+    },
+    "/api/query-quest/execute": {
+      "post": {
+        "summary": "Execute SQL Query in Sandbox",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "security": [{ "bearerAuth": [] }],
+        "description": "Executes user's SQL query in an isolated sandboxed PostgreSQL transaction, compares output against expected result, and awards points.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string",
+                    "example": "33333333-3333-3333-3333-000000000001"
+                  },
+                  "query": {
+                    "type": "string",
+                    "example": "SELECT name, score FROM players WHERE score > 80 ORDER BY score DESC;"
+                  }
+                },
+                "required": ["challengeId", "query"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Execution result with columns, rows, execution duration, and correctness verdict."
+          }
+        }
+      }
+    },
+    "/api/query-quest/hint": {
+      "post": {
+        "summary": "Request Query Quest Hint",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": { "type": "string" }
+                },
+                "required": ["challengeId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reveals next progressive hint with small point penalty."
+          }
+        }
+      }
+    },
+    "/api/query-quest/progress": {
+      "get": {
+        "summary": "Get Today's Query Quest Progress",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "User's completed missions, points, and attempt statistics."
+          }
+        }
+      }
+    },
+    "/api/query-quest/leaderboard": {
+      "get": {
+        "summary": "Get Query Quest Standings",
+        "tags": ["Query Quest (SQL Sandbox)"],
+        "responses": {
+          "200": {
+            "description": "Rankings of students by Query Quest score."
+          }
+        }
+      }
+    }
+  }
+}

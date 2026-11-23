@@ -1,5 +1,5 @@
 -- Non-destructive migration aligned with existing public.departments and public.users tables
--- Run this in the Supabase Dashboard -> SQL Editor.
+-- Run this in the PostgreSQL (psql or pgAdmin).
 -- Does NOT drop or recreate existing tables or delete existing rows.
 
 -- 1. Ensure departments exists (matches existing schema: department_code, department_name)

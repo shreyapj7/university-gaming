@@ -1,267 +1,304 @@
-const { Pool } = require('pg');
+
+const mysql = require('mysql2/promise');
 const { performance } = require('perf_hooks');
 
 const MAX_EXECUTION_MS = 3000;
 const MAX_RETURNED_ROWS = 100;
+
 const IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
+
 const ALLOWED_TYPES = new Set([
     'INT',
     'INTEGER',
     'BIGINT',
     'SMALLINT',
+    'TINYINT',
     'NUMERIC',
     'DECIMAL',
     'REAL',
+    'FLOAT',
+    'DOUBLE',
     'DOUBLE PRECISION',
     'TEXT',
+    'MEDIUMTEXT',
+    'LONGTEXT',
     'BOOLEAN',
     'BOOL',
     'DATE',
+    'DATETIME',
     'TIMESTAMP',
-    'TIMESTAMPTZ',
+    'JSON'
 ]);
 
 let qqPool = null;
-let pgliteModulePromise = null;
 
 function getExecutionPool() {
     if (qqPool) return qqPool;
 
-    const connString = process.env.QUERY_QUEST_DATABASE_URL;
-    if (!connString) {
-        return null;
+    const required = [
+        'QQ_DB_HOST',
+        'QQ_DB_PORT',
+        'QQ_DB_USER',
+        'QQ_DB_PASSWORD'
+    ];
+
+    const missing = required.filter(
+        (key) => !process.env[key]
+    );
+
+    if (missing.length > 0) {
+        const err = new Error(
+            `Missing Query Quest database configuration: ${missing.join(', ')}`
+        );
+        err.category = 'configuration_error';
+        throw err;
     }
 
-    const useSsl = !connString.includes('localhost') && !connString.includes('127.0.0.1');
-
-    qqPool = new Pool({
-        connectionString: connString,
-        max: 10,
-        idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 5000,
-        ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    qqPool = mysql.createPool({
+        host: process.env.QQ_DB_HOST,
+        port: Number(process.env.QQ_DB_PORT),
+        user: process.env.QQ_DB_USER,
+        password: process.env.QQ_DB_PASSWORD,
+        database: 'query_quest_sandbox',
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 20,
+        connectTimeout: 5000,
+        enableKeepAlive: true
     });
 
     return qqPool;
 }
 
-async function getPGliteClass() {
-    if (!pgliteModulePromise) {
-        pgliteModulePromise = import('@electric-sql/pglite');
-    }
-    const mod = await pgliteModulePromise;
-    return mod.PGlite;
-}
-
 function assertIdentifier(name, label = 'identifier') {
-    if (!IDENTIFIER_RE.test(String(name || ''))) {
-        const err = new Error(`Invalid SQL ${label}: '${name}'.`);
+    const value = String(name || '');
+
+    if (!IDENTIFIER_RE.test(value)) {
+        const err = new Error(`Invalid SQL ${label}: '${value}'.`);
         err.status = 400;
         err.category = 'validation_error';
         throw err;
     }
-    return `"${name}"`;
+
+    return `\`${value}\``;
 }
 
 function normalizeColType(typeStr) {
-    const cleaned = String(typeStr || '').trim().toUpperCase();
+    const cleaned = String(typeStr || '')
+        .trim()
+        .toUpperCase();
+
     if (
         ALLOWED_TYPES.has(cleaned) ||
         /^(VARCHAR|CHAR)\(\d{1,4}\)$/.test(cleaned) ||
-        /^NUMERIC\(\d{1,2},\d{1,2}\)$/.test(cleaned)
+        /^(NUMERIC|DECIMAL)\(\d{1,2},\d{1,2}\)$/.test(cleaned)
     ) {
         return cleaned;
     }
+
     return 'TEXT';
 }
 
-function classifyPgError(err) {
+function classifyMysqlError(err) {
     const code = err?.code || '';
-    if (code === '57014' || err?.category === 'timeout_error') {
+    const errno = Number(err?.errno || 0);
+
+    if (
+        code === 'ER_QUERY_TIMEOUT' ||
+        errno === 3024 ||
+        err?.category === 'timeout_error'
+    ) {
         return {
             category: 'timeout_error',
-            message: `Query exceeded the ${MAX_EXECUTION_MS / 1000}-second execution time limit.`,
+            message: `Query exceeded the ${MAX_EXECUTION_MS / 1000}-second execution time limit.`
         };
     }
-    if (code === '42501' || code === '25006') {
+
+    if (
+        code === 'ER_TABLEACCESS_DENIED_ERROR' ||
+        code === 'ER_DBACCESS_DENIED_ERROR' ||
+        code === 'ER_ACCESS_DENIED_ERROR' ||
+        errno === 1142 ||
+        errno === 1044
+    ) {
         return {
             category: 'permission_error',
-            message: 'Permission denied: query attempted a restricted or non-read-only operation.',
+            message: 'Permission denied: query attempted a restricted operation.'
         };
     }
-    if (code.startsWith('42') || code.startsWith('22')) {
+
+    if (
+        code.startsWith('ER_PARSE') ||
+        code === 'ER_BAD_FIELD_ERROR' ||
+        code === 'ER_NO_SUCH_TABLE' ||
+        code === 'ER_WRONG_FIELD_WITH_GROUP'
+    ) {
         return {
             category: 'syntax_error',
-            message: err.message || 'SQL error in query.',
+            message: err.message || 'SQL error in query.'
         };
     }
+
     return {
         category: 'runtime_error',
-        message: err.message || 'Failed to execute SQL query.',
+        message: err.message || 'Failed to execute SQL query.'
     };
 }
 
-/**
- * Seeds an isolated ephemeral PGlite (PostgreSQL WASM) database strictly
- * from the challenge's schema_definition and seed_data, then runs the query in READ ONLY mode.
- */
-async function executeWithPGlite(cleanSql, challengeRecord) {
+function createQueryError(message, category = 'validation_error') {
+    const err = new Error(message);
+    err.status = 400;
+    err.category = category;
+    return err;
+}
+
+async function createChallengeTables(connection, challengeRecord, createdTables) {
     const schemaDef = challengeRecord?.schema_definition;
     const seedTables = challengeRecord?.seed_data?.tables || {};
 
-    if (!schemaDef || !Array.isArray(schemaDef.tables) || schemaDef.tables.length === 0) {
-        const err = new Error('Challenge schema_definition is missing.');
-        err.status = 500;
-        err.category = 'configuration_error';
-        throw err;
+    if (
+        !schemaDef ||
+        !Array.isArray(schemaDef.tables) ||
+        schemaDef.tables.length === 0
+    ) {
+        throw createQueryError(
+            'Challenge schema_definition is missing.',
+            'configuration_error'
+        );
     }
 
-    const PGlite = await getPGliteClass();
-    const db = new PGlite();
-    let timeoutHandle = null;
+    // Create temporary tables for this connection only.
+    for (const table of schemaDef.tables) {
+        const tableName = assertIdentifier(table.name, 'table');
 
-    try {
-        // 1. Create practice tables strictly scoped to this challenge
-        const fkStatements = [];
-        for (const table of schemaDef.tables) {
-            const tblIdent = assertIdentifier(table.name, 'table');
-            const colDefs = (table.columns || []).map((col) => {
-                const colIdent = assertIdentifier(col.name, 'column');
-                const colType = normalizeColType(col.type);
-                if (col.foreignKey?.table && col.foreignKey?.column) {
-                    const fkTbl = assertIdentifier(col.foreignKey.table, 'table');
-                    const fkCol = assertIdentifier(col.foreignKey.column, 'column');
-                    fkStatements.push(
-                        `ALTER TABLE ${tblIdent} ADD FOREIGN KEY (${colIdent}) REFERENCES ${fkTbl}(${fkCol});`
-                    );
-                }
-                return `${colIdent} ${colType}${col.primaryKey ? ' PRIMARY KEY' : ''}`;
-            });
-            await db.exec(`CREATE TABLE ${tblIdent} (${colDefs.join(', ')});`);
+        if (!Array.isArray(table.columns) || table.columns.length === 0) {
+            throw createQueryError(
+                `No columns defined for table ${table.name}.`,
+                'configuration_error'
+            );
         }
 
-        // 2. Seed rows via parameterized inserts
-        for (const table of schemaDef.tables) {
-            const rows = Array.isArray(seedTables[table.name]) ? seedTables[table.name] : [];
-            if (rows.length === 0) continue;
+        const columnDefinitions = table.columns.map((column) => {
+            const columnName = assertIdentifier(column.name, 'column');
+            const columnType = normalizeColType(column.type);
 
-            const tblIdent = assertIdentifier(table.name, 'table');
-            const colNames = (table.columns || []).map((c) => c.name);
-            const colIdents = colNames.map((n) => assertIdentifier(n, 'column'));
-            const placeholders = colNames.map((_, idx) => `$${idx + 1}`).join(', ');
-            const insertSql = `INSERT INTO ${tblIdent} (${colIdents.join(', ')}) VALUES (${placeholders})`;
+            const nullable = column.nullable === false
+                ? ' NOT NULL'
+                : '';
 
-            for (const row of rows) {
-                const values = colNames.map((colName) => (row?.[colName] === undefined ? null : row[colName]));
-                await db.query(insertSql, values);
-            }
-        }
+            const primaryKey = column.primaryKey
+                ? ' PRIMARY KEY'
+                : '';
 
-        // Apply foreign key constraints after all seed data is inserted
-        for (const fkSql of fkStatements) {
-            await db.exec(fkSql);
-        }
-
-        // 3. Execute student query inside a strict READ ONLY PostgreSQL transaction
-        const startTime = performance.now();
-        await db.query('BEGIN READ ONLY');
-        await db.query(`SET LOCAL statement_timeout = ${MAX_EXECUTION_MS}`);
-
-        const wrappedSql = `SELECT * FROM (${cleanSql}) AS _qq_result LIMIT ${MAX_RETURNED_ROWS + 1}`;
-        const queryPromise = db.query(wrappedSql);
-        const timeoutPromise = new Promise((_, reject) => {
-            timeoutHandle = setTimeout(() => {
-                const timeoutErr = new Error(`Query exceeded ${MAX_EXECUTION_MS / 1000}s timeout.`);
-                timeoutErr.code = '57014';
-                timeoutErr.category = 'timeout_error';
-                reject(timeoutErr);
-            }, MAX_EXECUTION_MS + 100);
+            return `${columnName} ${columnType}${nullable}${primaryKey}`;
         });
 
-        const result = await Promise.race([queryPromise, timeoutPromise]);
-        const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-        const truncated = (result.rows || []).length > MAX_RETURNED_ROWS;
-        const rows = truncated ? result.rows.slice(0, MAX_RETURNED_ROWS) : (result.rows || []);
-        const columns = (result.fields || []).map((f) => f.name);
+        await connection.query(
+            `CREATE TEMPORARY TABLE ${tableName} (${columnDefinitions.join(', ')}) ENGINE=InnoDB`
+        );
 
-        return {
-            success: true,
-            columns,
-            rows,
-            rowCount: rows.length,
-            truncated,
-            durationMs,
-        };
-    } catch (err) {
-        const classified = classifyPgError(err);
-        return {
-            success: false,
-            columns: [],
-            rows: [],
-            rowCount: 0,
-            truncated: false,
-            durationMs: 0,
-            error: classified.message,
-            errorCategory: classified.category,
-        };
-    } finally {
-        if (timeoutHandle) clearTimeout(timeoutHandle);
-        try {
-            await db.query('ROLLBACK');
-        } catch {
-            // Ignore rollback errors
-        }
-        try {
-            await db.close();
-        } catch {
-            // Ignore close errors
+        createdTables.push(table.name);
+    }
+
+    // Insert seed data using placeholders.
+    for (const table of schemaDef.tables) {
+        const rows = Array.isArray(seedTables[table.name])
+            ? seedTables[table.name]
+            : [];
+
+        if (rows.length === 0) continue;
+
+        const tableName = assertIdentifier(table.name, 'table');
+        const columnNames = table.columns.map((column) => column.name);
+        const columnIdentifiers = columnNames.map(
+            (name) => assertIdentifier(name, 'column')
+        );
+
+        const placeholders = columnNames.map(() => '?').join(', ');
+
+        const insertSql = `
+            INSERT INTO ${tableName}
+            (${columnIdentifiers.join(', ')})
+            VALUES (${placeholders})
+        `;
+
+        for (const row of rows) {
+            const values = columnNames.map((columnName) =>
+                row?.[columnName] === undefined
+                    ? null
+                    : row[columnName]
+            );
+
+            await connection.execute(insertSql, values);
         }
     }
 }
 
-/**
- * Executes a validated single-SELECT query inside a READ ONLY PostgreSQL transaction
- * using an isolated challenge schema (external pool when configured, or embedded PGlite PostgreSQL sandbox).
- */
 async function executeSandboxedQuery(cleanSql, challengeId, challengeRecord = null) {
-    const pool = getExecutionPool();
-    if (!pool) {
-        if (!challengeRecord) {
-            const err = new Error(
-                'Query Quest SQL execution engine requires challenge schema data when QUERY_QUEST_DATABASE_URL is not configured.'
-            );
-            err.status = 500;
-            err.category = 'configuration_error';
-            throw err;
-        }
-        return executeWithPGlite(cleanSql, challengeRecord);
-    }
+    let connection = null;
+    let reusableConnection = true;
 
-    const safeSchemaSuffix = String(challengeId || '').replace(/[^a-zA-Z0-9_]/g, '_');
-    if (!safeSchemaSuffix) {
-        const err = new Error('Invalid challenge identifier.');
-        err.status = 400;
-        err.category = 'validation_error';
-        throw err;
-    }
-    const schemaName = `qq_c_${safeSchemaSuffix}`;
-
-    const client = await pool.connect();
+    const createdTables = [];
     const startTime = performance.now();
 
     try {
-        await client.query('BEGIN READ ONLY');
-        await client.query(`SET LOCAL statement_timeout = ${MAX_EXECUTION_MS}`);
-        await client.query('SET LOCAL lock_timeout = 1000');
-        await client.query(`SET LOCAL search_path = "${schemaName}"`);
+        if (!challengeRecord) {
+            throw createQueryError(
+                'Challenge schema data is required for SQL execution.',
+                'configuration_error'
+            );
+        }
 
-        const wrappedSql = `SELECT * FROM (${cleanSql}) AS _qq_result LIMIT ${MAX_RETURNED_ROWS + 1}`;
-        const result = await client.query(wrappedSql);
+        if (!String(cleanSql || '').trim()) {
+            throw createQueryError('SQL query cannot be empty.');
+        }
 
-        const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-        const truncated = result.rows.length > MAX_RETURNED_ROWS;
-        const rows = truncated ? result.rows.slice(0, MAX_RETURNED_ROWS) : result.rows;
-        const columns = (result.fields || []).map((f) => f.name);
+        // This service expects a query already validated by sqlValidationService.
+        const sql = String(cleanSql)
+            .trim()
+            .replace(/;\s*$/, '');
+
+        if (!/^(SELECT|WITH)\b/i.test(sql)) {
+            throw createQueryError(
+                'Only SELECT queries and SELECT-based CTEs are allowed.'
+            );
+        }
+
+        const pool = getExecutionPool();
+        connection = await pool.getConnection();
+
+        // Configure a server-side execution timeout.
+        await connection.query(
+            `SET SESSION max_execution_time = ${MAX_EXECUTION_MS}`
+        );
+
+        // Build the challenge's isolated temporary tables.
+        await createChallengeTables(
+            connection,
+            challengeRecord,
+            createdTables
+        );
+
+        const wrappedSql = `
+            SELECT *
+            FROM (${sql}) AS _qq_result
+            LIMIT ${MAX_RETURNED_ROWS + 1}
+        `;
+
+        const [result, fields] = await connection.query(wrappedSql);
+
+        const durationMs = Math.max(
+            1,
+            Math.round(performance.now() - startTime)
+        );
+
+        const truncated = result.length > MAX_RETURNED_ROWS;
+
+        const rows = truncated
+            ? result.slice(0, MAX_RETURNED_ROWS)
+            : result;
+
+        const columns = (fields || []).map((field) => field.name);
 
         return {
             success: true,
@@ -269,33 +306,56 @@ async function executeSandboxedQuery(cleanSql, challengeId, challengeRecord = nu
             rows,
             rowCount: rows.length,
             truncated,
-            durationMs,
+            durationMs
         };
     } catch (err) {
-        const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-        const classified = classifyPgError(err);
+        const classified = classifyMysqlError(err);
+
         return {
             success: false,
             columns: [],
             rows: [],
             rowCount: 0,
             truncated: false,
-            durationMs,
+            durationMs: Math.max(
+                0,
+                Math.round(performance.now() - startTime)
+            ),
             error: classified.message,
-            errorCategory: classified.category,
+            errorCategory: classified.category
         };
     } finally {
-        try {
-            await client.query('ROLLBACK');
-        } catch {
-            // Ignore rollback errors on closed/aborted connections
+        if (connection) {
+            // Remove all temporary tables before reusing this connection.
+            for (const tableName of [...createdTables].reverse()) {
+                try {
+                    await connection.query(
+                        `DROP TEMPORARY TABLE IF EXISTS ${assertIdentifier(tableName, 'table')}`
+                    );
+                } catch {
+                    reusableConnection = false;
+                }
+            }
+
+            try {
+                await connection.query(
+                    'SET SESSION max_execution_time = 0'
+                );
+            } catch {
+                reusableConnection = false;
+            }
+
+            if (reusableConnection) {
+                connection.release();
+            } else {
+                connection.destroy();
+            }
         }
-        client.release();
     }
 }
 
 module.exports = {
     executeSandboxedQuery,
     MAX_EXECUTION_MS,
-    MAX_RETURNED_ROWS,
+    MAX_RETURNED_ROWS
 };

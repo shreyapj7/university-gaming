@@ -67,13 +67,13 @@ const DEFAULT_QUERY_QUEST_MISSIONS = [
         ],
         explanation: {
             concept: 'WHERE + ORDER BY + LIMIT',
-            summary: 'PostgreSQL evaluates FROM and WHERE first to filter rows, then sorts them with ORDER BY, and finally slices the top rows using LIMIT.',
+            summary: 'MySQL evaluates FROM and WHERE to filter rows, then sorts them with ORDER BY, and finally returns the requested rows using LIMIT.',
             syntax: "SELECT name, usn, marks\nFROM students\nWHERE department = 'Computer Science'\nORDER BY marks DESC\nLIMIT 5;",
             commonMistakes: [
                 'Forgetting DESC in ORDER BY (default sort is ascending).',
                 'Using SELECT * instead of projecting only the requested 3 columns.',
             ],
-            alternativeQuery: "SELECT name, usn, marks\nFROM students\nWHERE department = 'Computer Science'\nORDER BY marks DESC\nFETCH FIRST 5 ROWS ONLY;",
+            alternativeQuery: "SELECT name, usn, marks\nFROM students\nWHERE department = 'Computer Science'\nORDER BY marks DESC\nLIMIT 5;",
         },
     },
     {
@@ -221,7 +221,7 @@ const DEFAULT_QUERY_QUEST_MISSIONS = [
                 'Putting COUNT(*) >= 3 inside WHERE instead of HAVING.',
                 'Grouping only by d.name without considering primary key d.code.',
             ],
-            alternativeQuery: 'SELECT d.name AS department,\n       ROUND(AVG(e.score)::numeric, 2) AS avg_score,\n       COUNT(e.id) AS student_count\nFROM departments d\nJOIN enrollments e ON d.code = e.dept_code\nGROUP BY d.name\nHAVING COUNT(e.id) >= 3\nORDER BY avg_score DESC;',
+            alternativeQuery: 'SELECT d.name AS department,\n       ROUND(AVG(e.score), 2) AS avg_score,\n       COUNT(e.id) AS student_count\nFROM departments d\nJOIN enrollments e ON d.code = e.dept_code\nGROUP BY d.code, d.name\nHAVING COUNT(e.id) >= 3\nORDER BY avg_score DESC;',
         },
     },
     {

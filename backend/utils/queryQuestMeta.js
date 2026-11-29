@@ -1,3 +1,4 @@
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const UI_TO_DB_DIFFICULTY = {
@@ -14,6 +15,17 @@ const DB_TO_UI_DIFFICULTY = {
     medium: 'EXPLORER',
     hard: 'MASTER',
 };
+
+function parseJson(value, fallback = {}) {
+    if (!value) return fallback;
+    if (typeof value === 'object') return value;
+
+    try {
+        return JSON.parse(value);
+    } catch {
+        return fallback;
+    }
+}
 
 function isValidUuid(value) {
     return typeof value === 'string' && UUID_RE.test(value.trim());
@@ -39,63 +51,118 @@ function toUiDifficulty(value) {
     return DB_TO_UI_DIFFICULTY[lower] || raw.toUpperCase() || 'ROOKIE';
 }
 
-/**
- * Extracts optional metadata (missionOrder, hints, explanation, starterQuery) stored
- * either on top-level fields or inside expected_result._meta.
- */
 function unpackChallengeMeta(challenge) {
-    const meta = challenge?.expected_result?._meta || {};
+    const expectedResult = parseJson(
+        challenge?.expected_output ?? challenge?.expected_result
+    );
+
+    const schemaDefinition = parseJson(challenge?.schema_definition);
+    const meta = expectedResult?._meta || {};
+
     return {
-        missionOrder: Number(challenge?.mission_order ?? meta.missionOrder ?? 1),
-        hints: Array.isArray(challenge?.hints)
-            ? challenge.hints
-            : (Array.isArray(meta.hints) ? meta.hints : []),
+        description: meta.description || challenge?.description || '',
+
+        missionOrder: Number(meta.missionOrder || 1),
+
+        hints: Array.isArray(meta.hints) ? meta.hints : [],
+
         explanation:
-            challenge?.explanation && typeof challenge.explanation === 'object'
-                ? challenge.explanation
-                : (meta.explanation && typeof meta.explanation === 'object' ? meta.explanation : {}),
+            meta.explanation && typeof meta.explanation === 'object'
+                ? meta.explanation
+                : {},
+
         starterQuery:
-            challenge?.starter_query ||
             meta.starterQuery ||
-            `SELECT *\nFROM ${challenge?.schema_definition?.tables?.[0]?.name || 'table_name'};`,
+            `SELECT *\nFROM ${schemaDefinition?.tables?.[0]?.name || 'table_name'};`,
+
+        expectedResult: {
+            columns: expectedResult?.columns || [],
+            rows: expectedResult?.rows || [],
+            orderMatters: Boolean(expectedResult?.orderMatters),
+            optimalRules: expectedResult?.optimalRules || {},
+        },
     };
 }
 
-/**
- * Packs missionOrder, hints, explanation, and starterQuery inside expected_result._meta
- * so they persist cleanly within the query_quest_challenges.expected_result jsonb column.
- */
-function packExpectedResult({ expectedResult, missionOrder, hints, explanation, starterQuery }) {
+function packExpectedResult({
+    expectedResult,
+    missionOrder,
+    hints,
+    explanation,
+    starterQuery,
+    description,
+}) {
     return {
-        columns: expectedResult.columns,
-        rows: expectedResult.rows,
-        orderMatters: Boolean(expectedResult.orderMatters),
-        optimalRules: expectedResult.optimalRules || {},
+        columns: expectedResult?.columns || [],
+        rows: expectedResult?.rows || [],
+        orderMatters: Boolean(expectedResult?.orderMatters),
+        optimalRules: expectedResult?.optimalRules || {},
+
         _meta: {
+            description: String(description || ''),
             missionOrder: Number(missionOrder || 1),
             hints: Array.isArray(hints) ? hints : [],
-            explanation: explanation && typeof explanation === 'object' ? explanation : {},
-            starterQuery: String(starterQuery || 'SELECT *\nFROM table_name;'),
+
+            explanation:
+                explanation && typeof explanation === 'object'
+                    ? explanation
+                    : {},
+
+            starterQuery: String(
+                starterQuery || 'SELECT *\nFROM table_name;'
+            ),
         },
     };
 }
 
 function formatAdminChallenge(row) {
     if (!row) return null;
-    const { missionOrder, hints, explanation, starterQuery } = unpackChallengeMeta(row);
+
+    const expectedResult = parseJson(
+        row.expected_output ?? row.expected_result
+    );
+
+    const meta = unpackChallengeMeta({
+        ...row,
+        expected_output: expectedResult,
+    });
+
     return {
         ...row,
+
+        description: meta.description,
+
+        schema_definition: parseJson(row.schema_definition),
+        seed_data: parseJson(row.seed_data),
+
         difficulty: toUiDifficulty(row.difficulty),
-        mission_order: missionOrder,
-        hints,
-        explanation,
-        starter_query: starterQuery,
-        expected_result: {
-            columns: row.expected_result?.columns || [],
-            rows: row.expected_result?.rows || [],
-            orderMatters: Boolean(row.expected_result?.orderMatters),
-            optimalRules: row.expected_result?.optimalRules || {},
-        },
+
+        mission_order: meta.missionOrder,
+        hints: meta.hints,
+        explanation: meta.explanation,
+        starter_query: meta.starterQuery,
+
+        expected_result: meta.expectedResult,
+    };
+}
+
+function formatChallengeForApi(challenge) {
+    if (!challenge) return null;
+
+    const meta = unpackChallengeMeta(challenge);
+
+    return {
+        id: challenge.id,
+        title: challenge.title,
+        description: meta.description,
+        difficulty: toUiDifficulty(challenge.difficulty),
+        topic: challenge.topic,
+        scenario: challenge.scenario,
+        schemaDefinition: parseJson(challenge.schema_definition),
+        challengeDate: challenge.challenge_date,
+        points: challenge.points,
+        missionOrder: meta.missionOrder,
+        starterQuery: meta.starterQuery,
     };
 }
 
@@ -107,4 +174,5 @@ module.exports = {
     unpackChallengeMeta,
     packExpectedResult,
     formatAdminChallenge,
+    formatChallengeForApi,
 };

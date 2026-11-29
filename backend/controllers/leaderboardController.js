@@ -1,27 +1,32 @@
+
 const db = require('../config/db');
 
-/**
- * GET /api/leaderboard/students
- * Straightforward student leaderboard querying users and game_scores directly with pure SQL.
- */
+// GET /api/leaderboard/students
 exports.getStudents = async (req, res, next) => {
     try {
-        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit, 10) || 20, 1),
+            100
+        );
 
         const sql = `
-            SELECT 
+            SELECT
                 u.usn,
-                COALESCE(d.department_name, u.department, 'General Engineering') AS department,
-                COALESCE(SUM(gs.score), 0)::INT AS "totalPoints",
-                DENSE_RANK() OVER (ORDER BY COALESCE(SUM(gs.score), 0) DESC)::INT AS rank
+                COALESCE(d.department_name, 'General Engineering') AS department,
+                COALESCE(SUM(gs.score), 0) AS totalPoints,
+             DENSE_RANK() OVER (
+    ORDER BY COALESCE(SUM(gs.score), 0) DESC
+) AS student_rank
             FROM users u
-            LEFT JOIN departments d ON u.department_code = d.department_code
-            LEFT JOIN game_scores gs ON u.usn = gs.usn AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false')
+            LEFT JOIN departments d
+                ON u.department_code = d.department_code
+            LEFT JOIN game_sessions gs
+                ON u.usn = gs.usn AND gs.completed = TRUE
             WHERE u.role <> 'admin'
-            GROUP BY u.usn, d.department_name, u.department
+            GROUP BY u.usn, d.department_name
             HAVING COALESCE(SUM(gs.score), 0) > 0
-            ORDER BY "totalPoints" DESC
-            LIMIT $1;
+            ORDER BY totalPoints DESC
+            LIMIT ?;
         `;
 
         const result = await db.query(sql, [limit]);
@@ -31,22 +36,25 @@ exports.getStudents = async (req, res, next) => {
     }
 };
 
-/**
- * GET /api/leaderboard/departments
- * Clean department standings aggregating points directly with pure SQL.
- */
+// GET /api/leaderboard/departments
 exports.getDepartments = async (req, res, next) => {
     try {
         const sql = `
-            SELECT 
+            SELECT
                 d.department_name AS name,
-                COALESCE(SUM(gs.score), 0)::INT AS "totalPoints",
-                COUNT(DISTINCT u.usn) FILTER (WHERE gs.score > 0 AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false'))::INT AS "activePlayers"
+                COALESCE(SUM(gs.score), 0) AS totalPoints,
+                COUNT(DISTINCT CASE
+                    WHEN gs.score > 0 THEN u.usn
+                    ELSE NULL
+                END) AS activePlayers
             FROM departments d
-            LEFT JOIN users u ON d.department_code = u.department_code AND u.role <> 'admin'
-            LEFT JOIN game_scores gs ON u.usn = gs.usn AND (gs.details->>'completed' IS NULL OR gs.details->>'completed' <> 'false')
-            GROUP BY d.department_name
-            ORDER BY "totalPoints" DESC;
+            LEFT JOIN users u
+                ON d.department_code = u.department_code
+                AND u.role <> 'admin'
+            LEFT JOIN game_sessions gs
+                ON u.usn = gs.usn AND gs.completed = TRUE
+            GROUP BY d.department_code, d.department_name
+            ORDER BY totalPoints DESC;
         `;
 
         const result = await db.query(sql);

@@ -45,8 +45,8 @@ const authLimiter = rateLimit({
 app.get('/', (req, res) => {
     res.json({
         status: 'online',
-        name: '⚔️ Pixel Quest PostgreSQL Backend API',
-        database: 'Local PostgreSQL (Docker)',
+        name: '⚔️ Pixel Quest MySQL Backend API',
+        database: 'MySQL 8.0',
         documentation: 'http://localhost:5000/docs',
         frontend: 'http://localhost:5173',
         health: '/api/health',

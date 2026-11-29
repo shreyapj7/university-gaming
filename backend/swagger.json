@@ -1,14 +1,14 @@
 {
   "openapi": "3.0.0",
   "info": {
-    "title": "⚔️ Pixel Quest API Documentation",
+    "title": "Pixel Quest API Documentation",
     "version": "2.0.0",
-    "description": "Interactive API Documentation & Testing Playground for Pixel Quest (Pure PostgreSQL & Docker Backend).\n\nUse the **Authorize** button to paste your Bearer token received from `/api/auth/login` to test protected routes."
+    "description": "Interactive API Documentation & Testing Playground for Pixel Quest (MySQL 8.0 Backend).\n\nUse the **Authorize** button to paste your Bearer token received from `/api/auth/login` to test protected routes."
   },
   "servers": [
     {
       "url": "http://localhost:5000",
-      "description": "Local PostgreSQL Backend Server"
+      "description": "Local MySQL 8.0 Backend Server"
     }
   ],
   "components": {
@@ -465,6 +465,115 @@
           }
         }
       }
+    },
+
+"/api/admin/query-quest/challenges": {
+  "get": {
+    "summary": "List Admin Query Quest Challenges",
+    "tags": ["Admin Query Quest"],
+    "security": [{ "bearerAuth": [] }],
+    "parameters": [
+      {
+        "name": "date",
+        "in": "query",
+        "schema": { "type": "string", "format": "date" }
+      }
+    ],
+    "responses": {
+      "200": { "description": "List of challenges" }
+    }
+  },
+  "post": {
+    "summary": "Create Query Quest Challenge",
+    "tags": ["Admin Query Quest"],
+    "security": [{ "bearerAuth": [] }],
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "required": [
+              "title", "description", "difficulty", "topic",
+              "scenario", "schemaDefinition", "seedData", "expectedResult"
+            ],
+            "properties": {
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "difficulty": { "type": "string" },
+              "topic": { "type": "string" },
+              "scenario": { "type": "string" },
+              "challengeDate": { "type": "string", "format": "date" },
+              "missionOrder": { "type": "integer" },
+              "starterQuery": { "type": "string" },
+              "schemaDefinition": { "type": "object" },
+              "seedData": { "type": "object" },
+              "expectedResult": { "type": "object" },
+              "hints": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "explanation": { "type": "object" },
+              "isActive": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "201": { "description": "Challenge created" },
+      "400": { "description": "Invalid challenge data" }
     }
   }
+},
+"/api/admin/query-quest/challenges/{id}": {
+  "put": {
+    "summary": "Update Query Quest Challenge",
+    "tags": ["Admin Query Quest"],
+    "security": [{ "bearerAuth": [] }],
+    "parameters": [
+      {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" }
+      }
+    ],
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/json": {
+          "schema": { "type": "object" }
+        }
+      }
+    },
+    "responses": {
+      "200": { "description": "Challenge updated" },
+      "404": { "description": "Challenge not found" }
+    }
+  },
+  "delete": {
+    "summary": "Delete or deactivate Query Quest Challenge",
+    "tags": ["Admin Query Quest"],
+    "security": [{ "bearerAuth": [] }],
+    "parameters": [
+      {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" }
+      },
+      {
+        "name": "mode",
+        "in": "query",
+        "schema": { "type": "string", "enum": ["deactivate"] }
+      }
+    ],
+    "responses": {
+      "200": { "description": "Challenge deleted or deactivated" },
+      "404": { "description": "Challenge not found" }
+    }
+  }
+}
+}
 }

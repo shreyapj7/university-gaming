@@ -1,4 +1,6 @@
+
 const db = require('../config/db');
+
 const {
     DAILY_QUESTION_KEYS,
     normalizeGameKey,
@@ -8,68 +10,100 @@ const {
 } = require('../utils/gameKeys');
 
 function getTodayDate() {
-    return new Date().toISOString().split('T')[0];
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
 }
 
-function formatAdminContent(gameKey, storedQuestions) {
-    if (!storedQuestions) return null;
+function formatAdminContent(gameKey, storedContent) {
+    if (!storedContent) return null;
+
+    const content = typeof storedContent === 'string'
+        ? JSON.parse(storedContent)
+        : storedContent;
+
     if (gameKey === 'wordle' || gameKey === 'unscramble') {
-        return { word: unwrapWordContent(storedQuestions, null) };
+        return { word: unwrapWordContent(content, null) };
     }
-    return { questions: unwrapQuizQuestions(storedQuestions, null) };
+
+    return { questions: unwrapQuizQuestions(content.questions || content, null) };
 }
 
-/**
- * POST /api/admin/games/:gameType
- * Saves daily_questions with pure SQL upsert.
- */
+// POST /api/admin/games/:gameType
 exports.setDailyGame = async (req, res, next) => {
     try {
         const gameKey = normalizeGameKey(req.params.gameType);
+
         if (!gameKey || !DAILY_QUESTION_KEYS.has(gameKey)) {
             return res.status(400).json({ error: 'Invalid game type' });
         }
 
         const targetDate = req.body.date || getTodayDate();
+
         if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
             return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
         }
 
-        let questionsPayload;
+        let content;
 
         if (gameKey === 'wordle') {
             const word = (req.body.word || '').trim().toUpperCase();
+
             if (!/^[A-Z]{5}$/.test(word)) {
-                return res.status(400).json({ error: 'Wordle word must be exactly 5 letters' });
+                return res.status(400).json({
+                    error: 'Wordle word must be exactly 5 letters',
+                });
             }
-            questionsPayload = { word };
+
+            content = { word };
         } else if (gameKey === 'unscramble') {
             const word = (req.body.word || '').trim().toUpperCase();
+
             if (word.length < 2) {
-                return res.status(400).json({ error: 'Unscramble word must be at least 2 letters' });
+                return res.status(400).json({
+                    error: 'Unscramble word must be at least 2 letters',
+                });
             }
-            questionsPayload = { word };
+
+            content = { word };
         } else {
             const { questions } = req.body;
+
             if (!Array.isArray(questions) || questions.length !== 5) {
-                return res.status(400).json({ error: 'Exactly 5 questions are required' });
+                return res.status(400).json({
+                    error: 'Exactly 5 questions are required',
+                });
             }
-            questionsPayload = questions.map((item) => ({
-                q: item.q.trim(),
-                options: item.options.map((o) => o.trim()),
-                answer: item.answer.trim(),
-                ...(item.code !== undefined && item.code !== '' ? { code: String(item.code) } : {}),
-            }));
+
+            content = {
+                questions: questions.map((item) => ({
+                    q: item.q.trim(),
+                    options: item.options.map((o) => o.trim()),
+                    answer: item.answer.trim(),
+                    ...(item.code !== undefined && item.code !== ''
+                        ? { code: String(item.code) }
+                        : {}),
+                })),
+            };
         }
 
-        const sql = `
-            INSERT INTO daily_questions (game_name, game_date, questions, created_by)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (game_name, game_date)
-            DO UPDATE SET questions = EXCLUDED.questions;
-        `;
-
-        await db.query(sql, [gameKey, targetDate, JSON.stringify(questionsPayload), req.user?.usn || 'ADMIN']);
+        await db.query(
+            `INSERT INTO daily_games
+                (game_date, game_type, content, created_by)
+             VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                content = VALUES(content),
+                created_by = VALUES(created_by)`,
+            [
+                targetDate,
+                gameKey,
+                JSON.stringify(content),
+                req.user?.usn || 'ADMIN',
+            ]
+        );
 
         return res.json({
             success: true,
@@ -82,21 +116,25 @@ exports.setDailyGame = async (req, res, next) => {
     }
 };
 
-/**
- * GET /api/admin/games/:gameType
- */
+// GET /api/admin/games/:gameType
 exports.getDailyGame = async (req, res, next) => {
     try {
         const gameKey = normalizeGameKey(req.params.gameType);
+
         if (!gameKey || !DAILY_QUESTION_KEYS.has(gameKey)) {
             return res.status(400).json({ error: 'Invalid game type' });
         }
 
         const targetDate = req.query.date || getTodayDate();
-        const sql = 'SELECT questions FROM daily_questions WHERE game_name = $1 AND game_date = $2';
-        const result = await db.query(sql, [gameKey, targetDate]);
 
-        const stored = result.rows[0]?.questions || null;
+        const result = await db.query(
+            `SELECT content
+             FROM daily_games
+             WHERE game_type = ? AND game_date = ?`,
+            [gameKey, targetDate]
+        );
+
+        const stored = result.rows[0]?.content || null;
         const fallback = getDefaultContentForKey(gameKey);
 
         return res.json({

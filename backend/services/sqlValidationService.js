@@ -16,7 +16,9 @@ const FORBIDDEN_FUNCTIONS = new Set([
     'is_free_lock',
     'is_used_lock',
     'master_pos_wait',
-    'wait_for_executed_gtid_set'
+    'wait_for_executed_gtid_set',
+    'version',
+    'current_setting'
 ]);
 
 class ValidationError extends Error {

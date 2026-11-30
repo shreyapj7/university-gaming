@@ -137,8 +137,10 @@ function evaluateQueryResult(executionResult, expectedResult) {
     );
 
     const expectedTuples = expectedRows.map(row =>
-        expectedCols.map(column => getRowValue(row, column))
-    );
+    Array.isArray(row)
+        ? row
+        : expectedCols.map(column => getRowValue(row, column))
+);
 
     if (orderMatters) {
         for (let i = 0; i < expectedTuples.length; i++) {

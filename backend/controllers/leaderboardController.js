@@ -21,7 +21,7 @@ exports.getStudents = async (req, res, next) => {
             LEFT JOIN departments d
                 ON u.department_code = d.department_code
             LEFT JOIN game_sessions gs
-                ON u.usn = gs.usn AND gs.completed = TRUE
+                ON u.usn = gs.usn
             WHERE u.role <> 'admin'
             GROUP BY u.usn, d.department_name
             HAVING COALESCE(SUM(gs.score), 0) > 0
@@ -52,7 +52,7 @@ exports.getDepartments = async (req, res, next) => {
                 ON d.department_code = u.department_code
                 AND u.role <> 'admin'
             LEFT JOIN game_sessions gs
-                ON u.usn = gs.usn AND gs.completed = TRUE
+                ON u.usn = gs.usn
             GROUP BY d.department_code, d.department_name
             ORDER BY totalPoints DESC;
         `;

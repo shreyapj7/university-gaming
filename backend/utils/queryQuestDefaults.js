@@ -360,98 +360,98 @@ const DEFAULT_QUERY_QUEST_MISSIONS = [
         },
     },
     {
-        mission_order: 6,
-        title: 'MISSION 06 — ALL-CATEGORY SHOPPERS',
-        difficulty: 'MASTER',
-        topic: 'RELATIONAL DIVISION • HAVING • SUBQUERY',
-        scenario: 'The loyalty team wants to reward power shoppers who have explored every single product category in the catalog.',
-        description: 'Find the id and name of customers who have ordered at least one product from EVERY distinct category in the products table, ordered by id ascending.',
-        starter_query: 'SELECT c.id, c.name\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nJOIN products p ON o.product_id = p.id;',
-        schema_definition: {
-            tables: [
-                {
-                    name: 'customers',
-                    columns: [
-                        { name: 'id', type: 'INTEGER', primaryKey: true },
-                        { name: 'name', type: 'VARCHAR(100)' },
-                        { name: 'city', type: 'VARCHAR(60)' },
-                    ],
-                },
-                {
-                    name: 'products',
-                    columns: [
-                        { name: 'id', type: 'INTEGER', primaryKey: true },
-                        { name: 'name', type: 'VARCHAR(100)' },
-                        { name: 'category', type: 'VARCHAR(60)' },
-                    ],
-                },
-                {
-                    name: 'orders',
-                    columns: [
-                        { name: 'id', type: 'INTEGER', primaryKey: true },
-                        { name: 'customer_id', type: 'INTEGER', foreignKey: { table: 'customers', column: 'id' } },
-                        { name: 'product_id', type: 'INTEGER', foreignKey: { table: 'products', column: 'id' } },
-                    ],
-                },
-            ],
-        },
-        seed_data: {
-            tables: {
-                customers: [
-                    { id: 1, name: 'Aditi Pai', city: 'Mangaluru' },
-                    { id: 2, name: 'Karan Shetty', city: 'Udupi' },
-                    { id: 3, name: 'Neha Bhat', city: 'Bengaluru' },
-                    { id: 4, name: 'Omkar Rao', city: 'Mysuru' },
-                ],
-                products: [
-                    { id: 1, name: 'Wireless Earbuds', category: 'Electronics' },
-                    { id: 2, name: 'SQL Mastery', category: 'Books' },
-                    { id: 3, name: 'Yoga Mat', category: 'Fitness' },
-                    { id: 4, name: 'Smart Watch', category: 'Electronics' },
-                    { id: 5, name: 'Clean Code', category: 'Books' },
-                ],
-                orders: [
-                    { id: 1, customer_id: 1, product_id: 1 },
-                    { id: 2, customer_id: 1, product_id: 2 },
-                    { id: 3, customer_id: 1, product_id: 3 },
-                    { id: 4, customer_id: 2, product_id: 1 },
-                    { id: 5, customer_id: 2, product_id: 4 },
-                    { id: 6, customer_id: 2, product_id: 5 },
-                    { id: 7, customer_id: 3, product_id: 3 },
-                    { id: 8, customer_id: 3, product_id: 4 },
-                    { id: 9, customer_id: 3, product_id: 5 },
-                    { id: 10, customer_id: 4, product_id: 2 },
+    mission_order: 6,
+    title: 'MISSION 06 — ALL-CATEGORY SHOPPERS',
+    difficulty: 'MASTER',
+    topic: 'RELATIONAL DIVISION • HAVING • COUNT',
+    scenario: 'The loyalty team wants to reward power shoppers who have explored every single product category in the catalog.',
+    description: 'Find the id and name of customers who have ordered at least one product from every distinct category in the mission dataset, ordered by id ascending.',
+    starter_query: 'SELECT c.id, c.name\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nJOIN products p ON p.id = o.product_id\nGROUP BY c.id, c.name;',
+    schema_definition: {
+        tables: [
+            {
+                name: 'customers',
+                columns: [
+                    { name: 'id', type: 'INTEGER', primaryKey: true },
+                    { name: 'name', type: 'VARCHAR(100)' },
+                    { name: 'city', type: 'VARCHAR(60)' },
                 ],
             },
-        },
-        expected_result: {
-            columns: ['id', 'name'],
-            orderMatters: true,
-            rows: [
-                { id: 1, name: 'Aditi Pai' },
-                { id: 3, name: 'Neha Bhat' },
-            ],
-            optimalRules: {
-                disallowSelectStar: true,
-                requireJoin: true,
+            {
+                name: 'products',
+                columns: [
+                    { name: 'id', type: 'INTEGER', primaryKey: true },
+                    { name: 'name', type: 'VARCHAR(100)' },
+                    { name: 'category', type: 'VARCHAR(60)' },
+                ],
             },
-        },
-        hints: [
-            'Join customers, orders, and products so each order row links a customer to a product category.',
-            'Group by c.id, c.name and count COUNT(DISTINCT p.category) for each customer.',
-            'Compare that distinct category count in HAVING against (SELECT COUNT(DISTINCT category) FROM products).',
+            {
+                name: 'orders',
+                columns: [
+                    { name: 'id', type: 'INTEGER', primaryKey: true },
+                    { name: 'customer_id', type: 'INTEGER', foreignKey: { table: 'customers', column: 'id' } },
+                    { name: 'product_id', type: 'INTEGER', foreignKey: { table: 'products', column: 'id' } },
+                ],
+            },
         ],
-        explanation: {
-            concept: 'Relational Division via COUNT(DISTINCT)',
-            summary: 'To find entities matching every member of a set, group by entity and verify its COUNT(DISTINCT attribute) equals the total distinct count in the reference table.',
-            syntax: 'SELECT c.id, c.name\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nJOIN products p ON o.product_id = p.id\nGROUP BY c.id, c.name\nHAVING COUNT(DISTINCT p.category) = (\n  SELECT COUNT(DISTINCT category) FROM products\n)\nORDER BY c.id ASC;',
-            commonMistakes: [
-                'Using COUNT(p.category) without DISTINCT — buying two Electronics items and one Book would incorrectly look like 3 categories.',
-                'Hardcoding = 3 instead of computing total categories dynamically.',
+    },
+    seed_data: {
+        tables: {
+            customers: [
+                { id: 1, name: 'Aditi Pai', city: 'Mangaluru' },
+                { id: 2, name: 'Karan Shetty', city: 'Udupi' },
+                { id: 3, name: 'Neha Bhat', city: 'Bengaluru' },
+                { id: 4, name: 'Omkar Rao', city: 'Mysuru' },
             ],
-            alternativeQuery: 'SELECT c.id, c.name\nFROM customers c\nWHERE NOT EXISTS (\n  SELECT DISTINCT p.category\n  FROM products p\n  WHERE NOT EXISTS (\n    SELECT 1\n    FROM orders o\n    JOIN products p2 ON o.product_id = p2.id\n    WHERE o.customer_id = c.id AND p2.category = p.category\n  )\n)\nORDER BY c.id ASC;',
+            products: [
+                { id: 1, name: 'Wireless Earbuds', category: 'Electronics' },
+                { id: 2, name: 'SQL Mastery', category: 'Books' },
+                { id: 3, name: 'Yoga Mat', category: 'Fitness' },
+                { id: 4, name: 'Smart Watch', category: 'Electronics' },
+                { id: 5, name: 'Clean Code', category: 'Books' },
+            ],
+            orders: [
+                { id: 1, customer_id: 1, product_id: 1 },
+                { id: 2, customer_id: 1, product_id: 2 },
+                { id: 3, customer_id: 1, product_id: 3 },
+                { id: 4, customer_id: 2, product_id: 1 },
+                { id: 5, customer_id: 2, product_id: 4 },
+                { id: 6, customer_id: 2, product_id: 5 },
+                { id: 7, customer_id: 3, product_id: 3 },
+                { id: 8, customer_id: 3, product_id: 4 },
+                { id: 9, customer_id: 3, product_id: 5 },
+                { id: 10, customer_id: 4, product_id: 2 },
+            ],
         },
     },
+    expected_result: {
+        columns: ['id', 'name'],
+        orderMatters: true,
+        rows: [
+            { id: 1, name: 'Aditi Pai' },
+            { id: 3, name: 'Neha Bhat' },
+        ],
+        optimalRules: {
+            disallowSelectStar: true,
+            requireJoin: true,
+        },
+    },
+    hints: [
+        'Join customers, orders, and products so each order row links a customer to a product category.',
+        'Group by c.id, c.name and count distinct product categories.',
+        'Compare COUNT(DISTINCT p.category) against the three categories in this mission dataset.',
+    ],
+    explanation: {
+        concept: 'Relational Division via COUNT(DISTINCT)',
+        summary: 'Group customers by id and name, then use COUNT(DISTINCT p.category) = 3 to find customers who purchased from all three categories in this mission dataset.',
+        syntax: 'SELECT c.id, c.name\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nJOIN products p ON p.id = o.product_id\nGROUP BY c.id, c.name\nHAVING COUNT(DISTINCT p.category) = 3\nORDER BY c.id ASC;',
+        commonMistakes: [
+            'Using COUNT(p.category) without DISTINCT, which counts duplicate categories.',
+            'Forgetting to group by both customer id and name.',
+        ],
+        alternativeQuery: 'SELECT c.id, c.name FROM customers c JOIN orders o ON o.customer_id = c.id JOIN products p ON p.id = o.product_id GROUP BY c.id, c.name HAVING COUNT(DISTINCT p.category) = 3 ORDER BY c.id ASC;',
+    },
+},
 ];
 
 module.exports = DEFAULT_QUERY_QUEST_MISSIONS;

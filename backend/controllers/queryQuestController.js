@@ -180,6 +180,52 @@ async function saveProgress(usn, today, score, details, completed = false) {
     );
 }
 
+async function saveQueryHistory({
+    usn,
+    challengeId,
+    sql,
+    isCorrect = false,
+    isOptimal = false,
+    durationMs = 0,
+    errorCategory = null,
+    pointsEarned = 0,
+    hintsUsed = 0,
+    attemptsCount = 1,
+    completed = false,
+}) {
+    const numericId = Number(challengeId);
+    const adminChallengeId =
+        Number.isInteger(numericId) && numericId > 0
+            ? numericId
+            : null;
+
+    await db.query(
+        `INSERT INTO query_quest_attempts
+            (usn, challenge_id, challenge_ref, submitted_query,
+             is_correct, is_optimal, execution_time, attempts_count,
+             hints_used, points_earned, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            usn, adminChallengeId, String(challengeId), sql,
+            isCorrect, isOptimal, durationMs, attemptsCount,
+            hintsUsed, pointsEarned, completed ? new Date() : null
+        ]
+    );
+
+    await db.query(
+        `INSERT INTO query_quest_execution_logs
+            (usn, challenge_id, challenge_ref, submitted_query,
+             execution_status, execution_duration, error_category)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+            usn, adminChallengeId, String(challengeId), sql,
+            errorCategory ? 'failed' : 'success',
+            durationMs,
+            errorCategory
+        ]
+    );
+}
+
 /**
  * GET /api/query-quest/today
  */
@@ -331,6 +377,13 @@ exports.executeQuery = async (req, res, next) => {
         );
 
         if (!execResult.success) {
+            await saveQueryHistory({
+    usn,
+    challengeId,
+    sql: rawSql,
+    durationMs: execResult.durationMs || 0,
+    errorCategory: execResult.errorCategory || 'EXECUTION_ERROR',
+});
             return res.json({
                 success: false,
                 columns: [],
@@ -348,6 +401,11 @@ exports.executeQuery = async (req, res, next) => {
         const meta = unpackChallengeMeta(challenge);
         const targetExpected = meta.expectedResult || challenge.expected_result;
         const evaluation = evaluateQueryResult(execResult, targetExpected);
+        const scoring = scoreQuerySolution(
+    evaluation.isCorrect,
+    validated.features,
+    targetExpected
+);
 
         const progressRecord = await getProgressRecord(usn, today);
         const progressDetails = progressRecord?.details || {
@@ -368,6 +426,11 @@ exports.executeQuery = async (req, res, next) => {
 
         const isAlreadyCompleted =
             (progressDetails.completedMissions || []).includes(challengeId);
+            
+        if (evaluation.isCorrect && scoring.isOptimal) {
+    progressDetails.isOptimal = progressDetails.isOptimal || {};
+    progressDetails.isOptimal[challengeId] = true;
+}
 
         if (evaluation.isCorrect && !isAlreadyCompleted) {
             const hintsUsed =
@@ -402,6 +465,18 @@ exports.executeQuery = async (req, res, next) => {
             progressDetails,
             progressDetails.completedMissions?.length >= challenges.length
         );
+        await saveQueryHistory({
+    usn,
+    challengeId,
+    sql: rawSql,
+    isCorrect: evaluation.isCorrect,
+    isOptimal: scoring.isOptimal,
+    durationMs: execResult.durationMs || 0,
+    pointsEarned: pointsAwarded,
+    hintsUsed: progressDetails.hintsByChallenge?.[challengeId] || 0,
+    attemptsCount: attemptsByChallenge[challengeId],
+    completed: evaluation.isCorrect || isAlreadyCompleted,
+});
 
         return res.json({
             ...execResult,
@@ -510,21 +585,44 @@ exports.getLeaderboard = async (req, res, next) => {
         const sql = `
             SELECT
                 u.usn,
-                d.department_name AS department,
-                COALESCE(SUM(gs.score), 0) AS score,
-                DENSE_RANK() OVER (
-                    ORDER BY COALESCE(SUM(gs.score), 0) DESC
-                ) AS student_rank
+                COALESCE(points.totalPoints, 0) AS totalPoints,
+                COALESCE(missions.missionsCompleted, 0) AS missionsCompleted,
+                COALESCE(optimal.optimalSolves, 0) AS optimalSolves,
+                COALESCE(execution.avgExecutionMs, 0) AS avgExecutionMs
             FROM users u
-            JOIN departments d
-                ON u.department_code = d.department_code
-            JOIN game_sessions gs
-                ON u.usn = gs.usn
-                AND gs.game_type = 'queryquest'
+
+            LEFT JOIN (
+                SELECT usn, SUM(score) AS totalPoints
+                FROM game_sessions
+                WHERE game_type = 'queryquest'
+                GROUP BY usn
+            ) points ON points.usn = u.usn
+
+            LEFT JOIN (
+                SELECT usn, COUNT(DISTINCT challenge_ref) AS missionsCompleted
+                FROM query_quest_attempts
+                WHERE is_correct = 1
+                GROUP BY usn
+            ) missions ON missions.usn = u.usn
+
+            LEFT JOIN (
+                SELECT usn, COUNT(DISTINCT challenge_ref) AS optimalSolves
+                FROM query_quest_attempts
+                WHERE is_correct = 1 AND is_optimal = 1
+                GROUP BY usn
+            ) optimal ON optimal.usn = u.usn
+
+            LEFT JOIN (
+                SELECT usn, ROUND(AVG(execution_duration), 2) AS avgExecutionMs
+                FROM query_quest_execution_logs
+                WHERE execution_status = 'success'
+                GROUP BY usn
+            ) execution ON execution.usn = u.usn
+
             WHERE u.role <> 'admin'
-            GROUP BY u.usn, d.department_name
-            HAVING COALESCE(SUM(gs.score), 0) > 0
-            ORDER BY score DESC
+              AND COALESCE(points.totalPoints, 0) > 0
+
+            ORDER BY totalPoints DESC
             LIMIT 20
         `;
 

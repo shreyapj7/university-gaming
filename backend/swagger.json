@@ -1,4 +1,4 @@
-{
+﻿{
   "openapi": "3.0.0",
   "info": {
     "title": "Pixel Quest API Documentation",
@@ -354,7 +354,7 @@
         "summary": "Get Today's Query Quest SQL Missions",
         "tags": ["Query Quest (SQL Sandbox)"],
         "security": [{ "bearerAuth": [] }],
-        "description": "Returns today's active SQL challenges, scenario descriptions, table schemas, and player completion status from daily_questions.",
+        "description": "Returns today's active SQL challenges, scenario descriptions, table schemas, and player completion status from the MySQL database.",
         "responses": {
           "200": {
             "description": "Daily challenges list and user progress."
@@ -388,7 +388,7 @@
         "summary": "Execute SQL Query in Sandbox",
         "tags": ["Query Quest (SQL Sandbox)"],
         "security": [{ "bearerAuth": [] }],
-        "description": "Executes user's SQL query in an isolated sandboxed PostgreSQL transaction, compares output against expected result, and awards points.",
+        "description": "Executes the user's SQL query in an isolated MySQL sandbox, compares the output against the expected result, and awards points.",
         "requestBody": {
           "required": true,
           "content": {
@@ -577,3 +577,4 @@
 }
 }
 }
+

@@ -1,667 +1,420 @@
-# ⚔️ Pixel Quest
+# Pixel Quest — Competitive Student Gaming Platform
 
-### A Retro Gaming Platform for University Students
+Pixel Quest is a full-stack, browser-based gaming and learning platform designed for college students. It transforms everyday academic practice into friendly competition through daily mini-games, student and department leaderboards, and **Query Quest**, an interactive SQL challenge module.
 
-Pixel Quest is a retro pixel-art themed web application designed for university students to play daily games, practise technical skills, earn points, and compete through individual and departmental leaderboards.
+The platform identifies students through their University Seat Number (USN), associates them with their respective departments, tracks their game activity and scores, and displays individual and department-level rankings. Its retro 8-bit visual style creates an engaging arcade-inspired experience.
 
-The platform combines an interactive gaming experience with a backend-powered database system for student authentication, game management, SQL challenges, score tracking, and performance analytics.
-
----
-
-## 1. Project Overview
-
-Pixel Quest aims to make learning and campus engagement more interactive through gamification.
-
-Students can log in using their University Seat Number (USN), participate in daily games, solve SQL challenges, earn points, and compete with other students.
-
-Administrators can manage challenges and monitor game content.
-
-### Main Objectives
-
-- Provide an engaging gaming platform for university students.
-- Encourage technical learning through interactive challenges.
-- Track student participation, scores, and progress.
-- Provide individual and department-level leaderboards.
-- Maintain persistent application data using MySQL.
-- Provide a secure environment for executing student SQL queries.
+| Component | Technology |
+|---|---|
+| Frontend | React + Vite |
+| Backend | Node.js + Express |
+| Main Database | MySQL 8.0 |
+| Query Quest Sandbox | Separate MySQL database |
+| Database Driver | mysql2 |
+| Authentication | JWT |
 
 ---
 
-## 2. Features
+## Contents
 
-### Student Features
-
-- USN-based student authentication.
-- Student profile and department information.
-- Daily games and interactive challenges.
-- Query Quest SQL practice environment.
-- Hints and explanations for SQL challenges.
-- Score calculation and progress tracking.
-- Individual student leaderboard.
-- Department leaderboard.
-
-### Gaming Features
-
-The project includes:
-
-- **Wordle:** A word-guessing game.
-- **Aptitude Blitz:** Interactive aptitude challenges.
-- **Tech Quizzes:** Technical knowledge quizzes.
-- **Query Quest:** SQL-based challenges involving SELECT, filtering, joins, grouping, subqueries, and other SQL concepts.
-
-### Admin Features
-
-- Admin authentication.
-- Daily game and challenge management.
-- Query Quest challenge creation, editing, and deletion.
-- Configuration of challenge difficulty, schema, sample data, hints, and expected results.
+- Features
+- Technology Stack
+- System Architecture
+- Database Design
+- Query Quest
+- Project Structure
+- Prerequisites
+- Run Locally
+- Environment Configuration
+- API Overview
+- Testing and Verification
+- Security Notes
+- Team and Academic Context
+- Contributors
+- Future Improvements
 
 ---
 
-## 3. Technology Stack
+## Features
+
+### Student Experience
+
+- **USN-based sign-in:** Students sign in using their USN, which is associated with their department and academic details.
+- **Daily mini-games:** Six interactive games provide short learning activities:
+  1. Wordle
+  2. Aptitude Blitz
+  3. Tech Quest Quiz
+  4. Unscramble
+  5. English Fluency
+  6. Guess Output
+- **Score tracking:** Game scores and completion details are stored in the database.
+- **Student leaderboard:** Students can compare their accumulated scores.
+- **Department leaderboard:** Scores are aggregated to display department-level standings.
+- **Query Quest:** Students solve SQL missions in an isolated practice environment, receive feedback, and earn points.
+- **Progress tracking:** Query Quest records correctness, optimality, attempts, hints used, execution duration, and points earned.
+
+### Administration
+
+- Admin authentication and protected administrative routes.
+- Query Quest challenge management.
+- Ability to create, view, update, deactivate, and delete challenge records.
+- Daily game and challenge content management through the backend.
+
+### User Interface
+
+- Responsive React interface with a retro pixel-art and arcade visual identity.
+- Dedicated sections for games, leaderboards, and Query Quest.
+- Interactive database schema visualization.
+- Frontend communicates with the Express API for application data and persistence.
+
+---
+
+## Technology Stack
 
 | Layer | Technologies |
 |---|---|
-| Frontend | React.js, JavaScript, HTML, CSS |
-| Build Tool | Vite |
-| Routing | React Router DOM |
-| SQL Editor | CodeMirror |
-| Animations | GSAP, CSS |
+| Frontend | React, Vite, JavaScript, HTML, CSS |
 | Backend | Node.js, Express.js |
-| Database | MySQL 8.0 |
-| Database Driver | mysql2 |
-| Authentication | JWT, bcryptjs |
-| SQL Validation | node-sql-parser |
-| API Documentation | Swagger UI |
-| Containerization | Docker |
-| Development Tools | VS Code, MySQL Workbench, Git, GitHub |
+| Main Database | MySQL 8.0 |
+| Query Execution | Isolated MySQL sandbox |
+| Database Access | mysql2 |
+| Authentication | JSON Web Tokens (JWT) |
+| Password Hashing | bcryptjs |
+| API Documentation | Swagger UI / OpenAPI |
+| Development Tools | npm, Git, Docker, MySQL Workbench |
 
 ---
 
-## 4. Project Architecture
-
-Pixel Quest follows a frontend-backend-database architecture.
+## System Architecture
 
 ```text
-                    PIXEL QUEST
-                         |
-              React + Vite Frontend
-                         |
-                  HTTP / REST API
-                         |
-                  Node.js Backend
-                      Express
-                         |
-          +--------------+--------------+
-          |              |              |
-       Auth API       Games API     Query Quest API
-          |              |              |
-          +--------------+--------------+
-                         |
-                   MySQL 8.0
-                         |
-              +----------+----------+
-              |                     |
-          pixel_quest         query_quest_sandbox
-          Port 3306              Port 3307
-          Main Database        SQL Execution
+                 ┌───────────────────────────┐
+                 │       Student / Admin     │
+                 └─────────────┬─────────────┘
+                               │
+                               ▼
+                 ┌───────────────────────────┐
+                 │       React + Vite        │
+                 │ Games · Leaderboards      │
+                 │ Query Quest · Admin       │
+                 └─────────────┬─────────────┘
+                               │ HTTP / JSON
+                               ▼
+                 ┌───────────────────────────┐
+                 │      Express REST API     │
+                 │ Authentication            │
+                 │ Games · Scores            │
+                 │ Leaderboards · Query Quest│
+                 └─────────────┬─────────────┘
+                               │
+                 ┌─────────────┴─────────────┐
+                 ▼                           ▼
+       ┌────────────────────┐     ┌─────────────────────┐
+       │     MySQL 8.0      │     │   MySQL Sandbox     │
+       │   pixel_quest      │     │ query_quest_sandbox │
+       │ Main application   │     │ Isolated SQL        │
+       │ data and scores    │     │ execution           │
+       └────────────────────┘     └─────────────────────┘
 ```
 
-### Main Database
+The React application communicates with the backend through API services. Express handles authentication, validation, game logic, score persistence, leaderboard queries, and Query Quest operations.
 
-`pixel_quest`
-
-Stores application information, including student records, departments, game sessions, challenges, attempts, and execution logs.
-
-### Query Quest Sandbox
-
-`query_quest_sandbox`
-
-A separate MySQL database used for executing student SQL queries against temporary challenge tables.
-
-The sandbox separates student practice queries from the main application database.
+The main MySQL database stores persistent application data. Query Quest uses a separate MySQL sandbox so student-submitted practice queries are isolated from the main application database.
 
 ---
 
-## 5. Database Design
+## Database Design
 
-The main application database contains seven tables.
-
-Database name: `pixel_quest`
+The main application database is named `pixel_quest` and contains seven tables.
 
 | Table | Purpose |
 |---|---|
-| `users` | Stores student and admin account information. |
-| `departments` | Stores department details. |
-| `daily_games` | Stores daily game content and configurations. |
-| `game_sessions` | Stores student game sessions, scores, and progress. |
-| `query_quest_challenges` | Stores admin-created SQL challenges. |
-| `query_quest_attempts` | Stores student SQL attempt information. |
-| `query_quest_execution_logs` | Stores SQL execution records and related details. |
+| `departments` | Stores department codes and department names. |
+| `users` | Stores student and administrator accounts, department association, and authentication details. |
+| `daily_games` | Stores daily game content and creator information. |
+| `game_sessions` | Stores student game scores, completion status, and game details. |
+| `query_quest_challenges` | Stores SQL mission definitions, schemas, seed data, expected results, hints, and explanations. |
+| `query_quest_attempts` | Stores submitted SQL queries, correctness, optimality, attempts, hints, and points earned. |
+| `query_quest_execution_logs` | Stores SQL execution outcomes, durations, and error categories. |
 
-### Database Relationships
+### Main Relationships
 
-- A student belongs to a department.
-- A student can have multiple game sessions.
-- Daily games contain game content and configurations.
-- Query Quest challenges define the SQL tasks students must solve.
-- Query Quest attempts and execution logs are intended to maintain student submission and execution history.
+- One department can have multiple users.
+- One user can have multiple game sessions.
+- An administrator can create multiple daily game records.
+- One user can submit multiple Query Quest attempts.
+- One challenge can receive multiple attempts.
+- Users and challenges can be associated with multiple execution logs.
 
-### Leaderboards
-
-Leaderboards are calculated using student and game-session data.
-
-They do not currently require a separate leaderboard table.
+The interactive database schema page presents the seven-table MySQL design and its relationships.
 
 ---
 
-## 6. Query Quest Architecture
+## Query Quest
 
-Query Quest is an interactive SQL learning game.
+Query Quest is the SQL-learning module within Pixel Quest. It presents students with practical database scenarios and asks them to write SQL queries to retrieve the required results.
 
-Students receive a challenge, inspect its schema and sample data, write an SQL query, execute it, and receive feedback based on the returned results.
+### Mission Workflow
 
-### Query Execution Flow
+1. The frontend requests the day's SQL missions from the backend.
+2. The student reads the scenario, table definitions, and available hints.
+3. The student writes a SQL query in the editor and submits it.
+4. The backend validates the submitted SQL and executes it in the isolated Query Quest environment.
+5. The returned result is evaluated against the mission's expected output.
+6. The student receives feedback and earns points when the solution meets the mission requirements.
+7. Attempt and execution information is recorded for progress tracking and leaderboard calculations.
 
-1. Student selects a challenge.
-2. Backend retrieves the challenge details.
-3. Student submits an SQL query.
-4. Backend validates the submitted SQL.
-5. The query executes in the isolated MySQL sandbox.
-6. The returned output is compared with the expected result.
-7. The scoring system calculates points.
-8. Student progress is saved in the main database.
+### Query Safety
 
-### SQL Sandbox
+Query Quest is intended for read-only SQL practice.
 
-The sandbox uses MySQL 8.0 in Docker.
+The backend validates submitted statements and rejects unsafe or mutating statements, multiple statements, and disallowed operations.
 
-- Database: `query_quest_sandbox`
-- Port: `3307`
-- Database driver: `mysql2`
-
-The sandbox is configured with a restricted database account and read-only query permissions, with temporary-table support for challenge execution.
-
-SQL validation includes restrictions on:
-
-- INSERT, UPDATE and DELETE.
-- DROP, ALTER and TRUNCATE.
-- Multiple SQL statements.
-- Cross-database access.
-- File output operations.
-- Row locking.
-- Restricted functions and session-variable access.
-
-Only permitted read-only SELECT queries are accepted.
-
-### Scoring System
-
-The Query Quest scoring system supports:
-
-- 10 points for an optimal solution.
-- 5 points for a standard correct solution.
-- 0 points for an incorrect solution.
-
-Hints can reduce the points awarded.
-
-The default daily mission configuration contains six missions, with a maximum possible score of 60 points.
+Student queries must execute in the isolated sandbox and must not access the main Pixel Quest application database.
 
 ---
 
-## 7. PostgreSQL to MySQL Migration
-
-An important development phase of this project involved migrating the backend database from PostgreSQL to MySQL 8.0.
-
-The migration is being developed on the `mysql-migration` Git branch.
-
-### Changes Completed So Far
-
-**Database and Dependencies**
-
-- Replaced the PostgreSQL database driver with `mysql2`.
-- Removed PostgreSQL-specific packages that were no longer needed.
-- Configured a MySQL connection pool.
-- Added a MySQL database query wrapper.
-- Configured the main MySQL database.
-- Configured the separate Query Quest MySQL sandbox.
-
-**Backend Migration**
-
-- Updated database configuration.
-- Migrated authentication-related database operations.
-- Migrated game controllers.
-- Migrated leaderboard controllers.
-- Migrated admin functionality.
-- Migrated Query Quest controllers.
-- Updated SQL queries to use MySQL-compatible syntax.
-- Updated challenge metadata handling.
-- Updated SQL execution and validation services.
-
-**Query Quest Improvements**
-
-- Implemented MySQL-based sandbox execution.
-- Added SQL query validation using `node-sql-parser`.
-- Added restrictions for dangerous SQL statements and functions.
-- Updated result evaluation to support numeric formatting and column casing.
-- Updated scoring and default mission configuration.
-- Updated challenge creation and management APIs.
-
-**Documentation and Configuration**
-
-- Updated Swagger API documentation.
-- Updated backend metadata to identify MySQL 8.0.
-- Preserved original PostgreSQL migration scripts as legacy references.
-
-### Migration Verification
-
-The following checks have been performed:
-
-| Verification | Result |
-|---|---|
-| Main MySQL connection | Successful |
-| Query Quest sandbox connection | Successful |
-| MySQL server version | 8.0.46 |
-| Admin challenge creation | Tested |
-| Student challenge retrieval | Tested |
-| SQL sandbox execution | Tested |
-| SQL result evaluation | Tested |
-| Backend automated tests | 6/6 passed |
-
-The migration is still undergoing final persistence, security, and full application verification.
-
----
-
-## 8. Repository Structure
+## Project Structure
 
 ```text
 university-gaming/
 │
 ├── backend/
-│   ├── config/
-│   │   └── db.js
-│   │
-│   ├── controllers/
-│   │   ├── adminController.js
-│   │   ├── adminQueryQuestController.js
-│   │   ├── authController.js
-│   │   ├── gamesController.js
-│   │   ├── leaderboardController.js
-│   │   └── queryQuestController.js
-│   │
-│   ├── database/
-│   │   ├── migration_postgresql_legacy.sql
-│   │   └── query_quest_postgresql_legacy.sql
-│   │
-│   ├── routes/
-│   │
-│   ├── services/
-│   │   ├── queryEvaluationService.js
-│   │   ├── queryScoringService.js
-│   │   ├── sqlExecutionService.js
-│   │   └── sqlValidationService.js
-│   │
-│   ├── tests/
-│   │   └── queryQuest.test.js
-│   │
-│   ├── utils/
-│   │   ├── queryQuestDefaults.js
-│   │   └── queryQuestMeta.js
-│   │
-│   ├── server.js
-│   ├── swagger.json
+│   ├── config/                 # Database and application configuration
+│   ├── controllers/            # API request handlers
+│   ├── database/               # Database-related files
+│   ├── middleware/             # Authentication and request middleware
+│   ├── routes/                 # Express API routes
+│   ├── services/               # SQL execution and application services
+│   ├── tests/                  # Backend tests
+│   ├── utils/                  # Shared utilities
+│   ├── .env.example             # Environment variable template
 │   ├── package.json
-│   └── .env.example
+│   └── server.js               # Express application entry point
+│
+├── src/
+│   ├── components/             # Reusable React components
+│   ├── pages/                  # Application pages
+│   ├── services/
+│   │   └── api.js              # Frontend API client
+│   └── ...                     # Styles, assets, hooks, and app code
 │
 ├── database/
+│   ├── queries/                # SQL reference queries
+│   └── README.md               # Database documentation
 │
-├── public/
-├── src/
-├── index.html
-├── package.json
-├── vite.config.js
-└── README.md
+├── README.md
+└── package.json                # Frontend package configuration
 ```
 
 ---
 
-## 9. Installation and Setup
+## Prerequisites
 
-### Prerequisites
+Install or prepare the following:
 
-Install the following:
-
-- Node.js and npm.
-- MySQL Server 8.0.
-- MySQL Workbench 8.0.
-- Docker Desktop.
+- Node.js (LTS recommended) and npm.
+- MySQL Server 8.0 for the main application database.
+- Docker Desktop for the isolated Query Quest sandbox.
 - Git.
-- VS Code.
+- Visual Studio Code or another code editor.
+- MySQL Workbench (recommended for database management).
 
-### Clone the Repository
+Check Node.js and npm:
 
-```bash
+```powershell
+node --version
+npm --version
+```
+
+---
+
+## Run Locally
+
+### 1. Clone the Repository
+
+```powershell
 git clone https://github.com/shreyapj7/university-gaming.git
-
 cd university-gaming
 ```
 
-### Frontend Setup
+### 2. Prepare the Main MySQL Database
 
-From the repository root:
+1. Start MySQL Server 8.0.
+2. Create the database named `pixel_quest` if it does not already exist.
+3. Ensure the seven application tables are present.
+4. Configure the required database credentials in the backend environment file.
 
-```bash
-npm install
-npm run dev
-```
+**Important:** Do not run destructive schema or reset commands against a database containing existing application data.
 
-Frontend development URL:
+### 3. Configure the Backend
 
-```text
-http://localhost:5173
-```
+Open a terminal in the backend directory:
 
-### Backend Setup
-
-Open another terminal:
-
-```bash
+```powershell
 cd backend
+```
 
+Install dependencies:
+
+```powershell
 npm install
 ```
 
-Create a `.env` file inside the backend folder.
+Create a local `.env` file using `.env.example` as a reference. Configure the MySQL connection, authentication settings, and Query Quest sandbox connection.
 
-Use the following template and replace the placeholders with your own local configuration:
-
-```env
-PORT=5000
-
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_USER=your_mysql_user
-DB_PASSWORD=your_mysql_password
-DB_NAME=pixel_quest
-
-JWT_SECRET=replace_with_a_long_random_secret
-ADMIN_PASSWORD=replace_with_a_secure_admin_password
-
-QQ_DB_HOST=127.0.0.1
-QQ_DB_PORT=3307
-QQ_DB_USER=your_sandbox_user
-QQ_DB_PASSWORD=your_sandbox_password
-```
-
-Never commit the real `.env` file to GitHub.
+Do not commit `.env` or share its secrets.
 
 Start the backend:
 
-```bash
+```powershell
 npm run dev
 ```
 
-Backend URL:
+Backend:
 
-```text
-http://localhost:5000
+`http://localhost:5000`
+
+Swagger API documentation:
+
+`http://localhost:5000/docs`
+
+### 4. Start the Frontend
+
+Open a second terminal at the repository root:
+
+```powershell
+npm install
+npm run dev
 ```
 
-### API Documentation
+Frontend:
 
-Swagger UI:
+`http://localhost:5173`
 
-```text
-http://localhost:5000/docs
-```
-
-Health endpoint:
+The frontend API client supports the `VITE_API_URL` environment variable. Its local default is:
 
 ```text
-http://localhost:5000/api/health
+http://localhost:5000/api
 ```
 
 ---
 
-## 10. Docker — Query Quest Sandbox
+## Environment Configuration
 
-The Query Quest sandbox uses a separate MySQL Docker container.
+The backend reads configuration from environment variables. Use `backend/.env.example` as the source of truth for the exact variable names.
 
-The configured container is:
+Typical configuration includes:
 
-```text
-Container: query-quest-mysql
-Image: mysql:8.0
-Host Port: 3307
-Container Port: 3306
-Database: query_quest_sandbox
+- Main MySQL host, port, database name, username, and password.
+- JWT signing secret.
+- Admin authentication configuration.
+- Query Quest sandbox host, port, username, and password.
+- Frontend origin and CORS configuration.
+- Backend port.
+
+The frontend can use:
+
+```env
+VITE_API_URL=http://localhost:5000/api
 ```
 
-Check running containers:
-
-```bash
-docker ps
-```
-
-Check container logs:
-
-```bash
-docker logs query-quest-mysql
-```
-
-The sandbox must be running before testing Query Quest SQL execution.
-
-Do not expose the sandbox database publicly.
+Never commit real credentials, passwords, or production secrets.
 
 ---
 
-## 11. Testing
+## API Overview
 
-Run the backend test suite:
+The backend exposes REST endpoints under `/api`.
 
-```bash
-cd backend
+| Area | Example Endpoints | Purpose |
+|---|---|---|
+| Health | `GET /api/health` | Checks backend availability. |
+| Authentication | `POST /api/auth/login`, `POST /api/auth/admin-login`, `GET /api/auth/me` | Student/admin authentication and current-user details. |
+| Student Leaderboard | `GET /api/leaderboard/students` | Ranked student scores. |
+| Department Leaderboard | `GET /api/leaderboard/departments` | Department standings. |
+| Games | `GET /api/games/today` | Daily game status and content. |
+| Wordle | `GET /api/games/wordle`, `POST /api/games/wordle/guess` | Retrieve the Wordle game and submit a guess. |
+| Unscramble | `GET /api/games/unscramble`, `POST /api/games/unscramble/submit` | Retrieve and submit the Unscramble game. |
+| Quizzes | `GET /api/games/quiz/:type`, `POST /api/games/quiz/:type/submit` | Retrieve quiz questions and submit answers. |
+| Query Quest | `GET /api/query-quest/today`, `POST /api/query-quest/execute`, `POST /api/query-quest/hint`, `GET /api/query-quest/progress`, `GET /api/query-quest/leaderboard` | Retrieve missions, execute SQL, request hints, and view progress and standings. |
 
+The complete interactive API specification is available through Swagger UI at `/docs` while the backend is running.
+
+---
+
+## Testing and Verification
+
+The backend test suite includes checks for:
+
+- Valid read-only SQL statements, including supported `SELECT`, joins, CTEs, and window-query patterns.
+- Rejection of unsafe SQL, mutating statements, and multiple statements.
+- Query result evaluation.
+- Query Quest scoring and optimality.
+- Default mission definitions.
+- Authentication middleware.
+
+Run backend tests from the backend directory:
+
+```powershell
 npm test
 ```
 
-The current automated tests cover:
+Run a frontend production build from the repository root:
 
-- Valid SQL query acceptance.
-- Dangerous SQL query rejection.
-- Multi-statement and cross-schema restrictions.
-- Query result evaluation.
-- Numeric formatting and column casing.
-- Optimality scoring.
-- Default mission configuration.
-- Authentication middleware.
-
-Latest recorded test result:
-
-```text
-Tests: 6
-Passed: 6
-Failed: 0
+```powershell
+npm run build
 ```
 
-Additional manual verification has been performed using MySQL Workbench and Swagger.
+Previous recorded verification included six passing backend test groups and a successful frontend production build. Run the commands above again to verify the current cleaned-up version.
 
 ---
 
-## 12. Working with MySQL Workbench
+## Security Notes
 
-Connect to the local MySQL Server instance.
-
-Check databases:
-
-```sql
-SHOW DATABASES;
-```
-
-Select the main application database:
-
-```sql
-USE pixel_quest;
-```
-
-View tables:
-
-```sql
-SHOW TABLES;
-```
-
-Inspect student records:
-
-```sql
-SELECT * FROM users;
-```
-
-Inspect game sessions:
-
-```sql
-SELECT * FROM game_sessions;
-```
-
-Inspect Query Quest challenges:
-
-```sql
-SELECT * FROM query_quest_challenges;
-```
-
-Inspect attempts:
-
-```sql
-SELECT * FROM query_quest_attempts;
-```
-
-Inspect execution logs:
-
-```sql
-SELECT * FROM query_quest_execution_logs;
-```
-
-MySQL Workbench can also be used to demonstrate SQL operations such as SELECT, INSERT, UPDATE, DELETE, JOIN, GROUP BY, and ORDER BY.
-
-Always use test records when demonstrating data modification.
+- Keep `.env` files and credentials out of Git.
+- Use a strong JWT secret in every non-local environment.
+- Never expose database credentials in frontend code.
+- Configure CORS to allow only required frontend origins.
+- Keep the Query Quest execution database separate from the main application database.
+- Restrict student SQL to validated, read-only operations.
+- Do not execute student-submitted SQL using a privileged application database account.
+- Review default admin configuration before deployment.
+- Use approved student data only with appropriate authorization.
 
 ---
 
-## 13. API Modules
+## Team and Academic Context
 
-The backend is organized into the following API modules:
+Pixel Quest was developed as a collaborative academic project for the Department of Artificial Intelligence & Data Science at NMAM Institute of Technology (NMAMIT).
 
-| Module | Base Route | Responsibility |
-|---|---|---|
-| Authentication | `/api/auth` | Student and admin authentication |
-| Games | `/api/games` | Daily games and game activity |
-| Leaderboards | `/api/leaderboard` | Student and department rankings |
-| Admin | `/api/admin` | Administrative functionality |
-| Query Quest | `/api/query-quest` | SQL challenges, execution, hints and progress |
-| Admin Query Quest | `/api/admin/query-quest` | Challenge management |
+The project combines frontend interface development, REST API design, relational database management, authentication, SQL execution and validation, and score-based gamification.
 
-Detailed request and response specifications are available in Swagger.
+It demonstrates how a database-backed web application can support student engagement, learning, and friendly competition.
 
 ---
 
-## 14. Git Workflow and Collaboration
+## Contributors
 
-The project repository is:
-
-https://github.com/shreyapj7/university-gaming
-
-The MySQL migration work is maintained in:
-
-```text
-mysql-migration
-```
-
-### Recommended Contribution Workflow
-
-Create a separate branch for each contribution:
-
-```bash
-git switch -c feature/your-feature-name
-```
-
-Check changes:
-
-```bash
-git status
-```
-
-Stage and commit:
-
-```bash
-git add .
-git commit -m "Describe your changes"
-```
-
-Push your branch:
-
-```bash
-git push -u origin feature/your-feature-name
-```
-
-Create a Pull Request on GitHub after testing.
-
-Avoid committing directly to the shared `main` branch.
-
-Never commit `.env`, database passwords, JWT secrets, or other credentials.
+- Liesel Doreen Dsouza
+- Shreya P J
+- Shreya S Salian
+- Sunidhi S
 
 ---
 
-## 15. Current Development Status
+## Future Improvements
 
-### Completed and Verified
+Potential next steps include:
 
-- Main MySQL database connection.
-- Query Quest sandbox connection.
-- Core PostgreSQL-to-MySQL backend migration.
-- Admin challenge creation and retrieval.
-- Student challenge loading.
-- SQL execution in the sandbox.
-- SQL validation and result evaluation.
-- Scoring logic and default mission configuration.
-- Six automated backend tests passing.
-
-### Remaining Development Tasks
-
-- Complete persistence implementation for Query Quest attempts and execution logs.
-- Verify score and completion consistency in `game_sessions`.
-- Verify hints, attempts, and progress persistence.
-- Verify all existing game modules against MySQL.
-- Verify student and department leaderboards.
-- Complete frontend-backend integration testing for all features.
-- Update remaining PostgreSQL branding in the frontend.
-- Perform final database security and validation checks.
-- Complete end-to-end testing.
-- Review the final migration and prepare it for merging into the main branch.
+- Complete and document a repeatable production deployment.
+- Add a versioned database migration workflow.
+- Expand automated API and end-to-end integration tests.
+- Review production authentication and administrator account management.
+- Improve operational logging, monitoring, and backup procedures.
+- Keep API documentation and database diagrams synchronized with the active MySQL schema.
+- Add a student-facing attempt-history view if included in the intended product scope.
 
 ---
 
-## 16. Future Scope
-
-Potential improvements include:
-
-- Detailed student performance analytics.
-- Advanced SQL challenge categories.
-- More interactive daily games.
-- Admin analytics dashboard.
-- Improved leaderboard statistics.
-- Additional security and monitoring features.
-- Production deployment.
-
----
-
-## 17. Contributors
-
-Developed collaboratively as a university DBMS project.
-
-**Repository:** https://github.com/shreyapj7/university-gaming
-
----
-
-### Pixel Quest
-
-**Play. Learn. Compete. Level Up.**
-
-A university gaming platform built to make learning more interactive through technology and gamification.
+**Pixel Quest — Learn, Play, Compete.**
